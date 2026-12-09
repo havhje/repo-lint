@@ -5,7 +5,9 @@ from pathlib import Path
 
 from repo_lint.models import Diagnostic, StructureSpec
 from repo_lint.rules.comments_rule import check_rl004
+from repo_lint.rules.layers_rule import check_rl005
 from repo_lint.rules.layout_rule import check_rl002
+from repo_lint.rules.naming_rule import check_rl007
 from repo_lint.rules.parity_rule import check_rl003
 from repo_lint.rules.structure_rule import check_rl001
 from repo_lint.rules.syspath_rule import check_rl006
@@ -35,17 +37,12 @@ RULE_TITLES: dict[str, str] = {
 LINE_SCOPED_RULES: frozenset[str] = frozenset({"RL004", "RL005", "RL006"})
 
 
-def _noop_rule(root: Path, spec: StructureSpec | None) -> list[Diagnostic]:
-    del root, spec
-    return []
-
-
 RULE_CHECKS: dict[str, RuleCheck] = {
     "RL001": check_rl001,
     "RL002": check_rl002,
     "RL003": check_rl003,
     "RL004": check_rl004,
-    "RL005": _noop_rule,
+    "RL005": check_rl005,
     "RL006": check_rl006,
-    "RL007": _noop_rule,
+    "RL007": check_rl007,
 }
