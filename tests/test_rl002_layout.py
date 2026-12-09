@@ -1,0 +1,150 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from repo_lint.cli import main
+from repo_lint.runner import run_lint, run_rules
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _write_toml(root: Path, content: str) -> None:
+    (root / "structure.toml").write_text(content.lstrip(), encoding="utf-8")
+
+
+def test_rl002_root_hygiene_without_structure_toml(tmp_path: Path) -> None:
+    (tmp_path / "README.md").write_text("# Demo\n", encoding="utf-8")
+    (tmp_path / "pyproject.toml").write_text("[project]\nname = 'demo'\n", encoding="utf-8")
+    (tmp_path / ".hidden.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / ".scratch").mkdir()
+    (tmp_path / ".scratch" / "note.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "app.py").write_text("x = 1\n", encoding="utf-8")
+
+    (tmp_path / "stray.py").write_text("print('hi')\n", encoding="utf-8")
+    (tmp_path / "local.db").write_text("sqlite", encoding="utf-8")
+
+    diags = run_rules(tmp_path, selected_rules=["RL002"])
+    assert [(d.rule, d.path, d.line) for d in diags] == [
+        ("RL002", "local.db", 1),
+        ("RL002", "stray.py", 1),
+    ]
+    assert all("allow_root_files" in d.fix for d in diags)
+
+
+def test_rl002_allow_root_files_and_exclusions(tmp_path: Path) -> None:
+    _write_toml(
+        tmp_path,
+        """
+        [roots]
+        allowed = ["src"]
+
+        [layout]
+        allow_root_files = ["manage.py", "dev.db"]
+
+        [lint]
+        exclude = ["excluded_root.py"]
+        """,
+    )
+    (tmp_path / "manage.py").write_text("def main(): pass\n", encoding="utf-8")
+    (tmp_path / "dev.db").write_text("", encoding="utf-8")
+    (tmp_path / "excluded_root.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "stray.PY").write_text("x = 1\n", encoding="utf-8")
+
+    diags = run_rules(tmp_path, selected_rules=["RL002"])
+    assert [(d.path, d.line) for d in diags] == [("stray.PY", 1)]
+
+
+def test_rl002_literal_package_roots_and_missing_components(tmp_path: Path) -> None:
+    _write_toml(
+        tmp_path,
+        """
+        [roots]
+        allowed = ["packages"]
+        ignore = ["ignored_pkg_root"]
+
+        [layout]
+        package_roots = ["packages/core", "packages/missing", "ignored_pkg_root/sub"]
+
+        [lint]
+        exclude = ["packages/core/excluded_helper.py"]
+        """,
+    )
+    core = tmp_path / "packages" / "core"
+    core.mkdir(parents=True)
+    # Missing pyproject.toml, src/, tests/ AND has a loose .py file + ignored dotfile/excluded file
+    (core / "setup.py").write_text("x = 1\n", encoding="utf-8")
+    (core / ".dot.py").write_text("x = 1\n", encoding="utf-8")
+    (core / "excluded_helper.py").write_text("x = 1\n", encoding="utf-8")
+
+    diags = run_rules(tmp_path, selected_rules=["RL002"])
+    assert [(d.path, d.line) for d in diags] == [
+        ("packages/core", 1),
+        ("packages/core", 1),
+        ("packages/core", 1),
+        ("packages/core/setup.py", 1),
+        ("packages/missing", 1),
+    ]
+    core_messages = [d.message for d in diags if d.path == "packages/core"]
+    assert any("pyproject.toml" in msg for msg in core_messages)
+    assert any("src/" in msg for msg in core_messages)
+    assert any("tests/" in msg for msg in core_messages)
+
+
+def test_rl002_glob_package_roots_deduplication_and_exclusions(tmp_path: Path) -> None:
+    _write_toml(
+        tmp_path,
+        """
+        [roots]
+        allowed = ["packages"]
+
+        [layout]
+        package_roots = ["packages/*", "packages/beta"]
+
+        [lint]
+        exclude = ["packages/archived"]
+        """,
+    )
+    # Valid package
+    alpha = tmp_path / "packages" / "alpha"
+    (alpha / "src" / "alpha").mkdir(parents=True)
+    (alpha / "tests").mkdir(parents=True)
+    (alpha / "pyproject.toml").write_text("[project]\nname = 'alpha'\n", encoding="utf-8")
+    (alpha / "README.md").write_text("# Alpha\n", encoding="utf-8")
+
+    # Package missing tests/ and containing loose .py
+    beta = tmp_path / "packages" / "beta"
+    (beta / "src" / "beta").mkdir(parents=True)
+    (beta / "pyproject.toml").write_text("[project]\nname = 'beta'\n", encoding="utf-8")
+    (beta / "bootstrap.py").write_text("x = 1\n", encoding="utf-8")
+
+    # Excluded / dot / SKIP_DIRS / regular file inside packages/
+    (tmp_path / "packages" / "archived").mkdir(parents=True)
+    (tmp_path / "packages" / ".hidden_pkg").mkdir(parents=True)
+    (tmp_path / "packages" / "build").mkdir(parents=True)
+    (tmp_path / "packages" / "README.md").write_text("# Packages\n", encoding="utf-8")
+
+    diags = run_rules(tmp_path, selected_rules=["RL002"])
+    # Deduplicated: beta is checked once despite matching both `packages/*` and `packages/beta`
+    assert [(d.path, d.line) for d in diags] == [
+        ("packages/beta", 1),
+        ("packages/beta/bootstrap.py", 1),
+    ]
+    assert "tests/" in diags[0].message
+
+
+def test_self_dogfood_rl002_passes_with_zero_findings(capsys: pytest.CaptureFixture[str]) -> None:
+    result = run_lint(REPO_ROOT, rules=["RL002"])
+    assert result.diagnostics == ()
+    assert result.counts == {"RL002": 0}
+
+    exit_code = main(["--all", "--rules", "RL002", "--root", str(REPO_ROOT), "--json"])
+    captured = capsys.readouterr()
+    assert exit_code == 0
+    assert captured.err == ""
+    payload = json.loads(captured.out)
+    assert payload["total"] == 0
+    assert payload["counts"] == {"RL002": 0}
