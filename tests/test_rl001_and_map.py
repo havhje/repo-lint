@@ -5,10 +5,11 @@ from pathlib import Path
 
 import pytest
 
-from repo_lint.cli import main
-from repo_lint.models import ConfigError
-from repo_lint.runner import run_lint, run_rules
-from repo_lint.structure_spec import format_structure_map, load_structure_spec
+from repo_lint.data_models import ConfigError
+from repo_lint.entry_points.command_line import main
+from repo_lint.lint_run.rule_runner import run_lint, run_rules
+from repo_lint.repo_config.structure_map import format_structure_map
+from repo_lint.repo_config.structure_spec import load_structure_spec
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -429,3 +430,36 @@ def test_self_dogfood_rl001_passes_with_zero_findings(capsys: pytest.CaptureFixt
     payload = json.loads(captured.out)
     assert payload["total"] == 0
     assert payload["counts"] == {"RL001": 0}
+
+
+def test_map_prints_import_chain_top_down_with_purposes(tmp_path: Path) -> None:
+    (tmp_path / "structure.toml").write_text(
+        """
+[roots]
+allowed = ["src"]
+
+[dirs."src/app/entry_points"]
+purpose = "Ways in."
+
+[dirs."src/app/core_logic"]
+purpose = "The work."
+
+[layers]
+package = "app"
+
+[layers.order]
+data_models = 0
+entry_points = 2
+core_logic = 1
+""",
+        encoding="utf-8",
+    )
+    spec = load_structure_spec(tmp_path)
+    assert spec is not None
+    assert format_structure_map(spec).splitlines()[-5:] == [
+        "",
+        "Import chain ([layers.order]; a unit may import only units listed below it):",
+        "  2  entry_points \u2014 Ways in.",
+        "  1  core_logic \u2014 The work.",
+        "  0  data_models",
+    ]

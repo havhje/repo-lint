@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from repo_lint.models import DEFAULT_BANNED_NAMES, ConfigError
+from repo_lint.data_models import DEFAULT_BANNED_NAMES, ConfigError
 
 SUPPORTED_PROFILES: tuple[str, ...] = ("python-uv",)
 PACKAGE_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
@@ -98,7 +98,7 @@ def resolve_project_name(root: Path, package_name: str) -> str:
 
 def _render_template(template_name: str, context: dict[str, str]) -> str:
     template_ref = importlib.resources.files("repo_lint").joinpath(
-        "templates", "python_uv", template_name
+        "starter_repo", "python_uv", template_name
     )
     content = template_ref.read_text(encoding="utf-8")
     for key, value in context.items():
@@ -168,7 +168,7 @@ def init_repository(
         ("AGENTS.md", "AGENTS.md.tmpl"),
         ("CLAUDE.md", None),
         (f"src/{resolved_pkg}/__init__.py", "init.py.tmpl"),
-        (f"src/{resolved_pkg}/core.py", "core.py.tmpl"),
+        (f"src/{resolved_pkg}/project_summary.py", "project_summary.py.tmpl"),
         ("tests/test_smoke.py", "test_smoke.py.tmpl"),
         (".github/workflows/ci.yml", "ci.yml.tmpl"),
     )

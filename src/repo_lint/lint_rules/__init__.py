@@ -3,14 +3,14 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
-from repo_lint.models import Diagnostic, StructureSpec
-from repo_lint.rules.comments_rule import check_rl004
-from repo_lint.rules.layers_rule import check_rl005
-from repo_lint.rules.layout_rule import check_rl002
-from repo_lint.rules.naming_rule import check_rl007
-from repo_lint.rules.parity_rule import check_rl003
-from repo_lint.rules.structure_rule import check_rl001
-from repo_lint.rules.syspath_rule import check_rl006
+from repo_lint.data_models import Diagnostic, StructureSpec
+from repo_lint.lint_rules.agent_docs_symlink_rule import check_rl003
+from repo_lint.lint_rules.comment_noise_rule import check_rl004
+from repo_lint.lint_rules.directory_purpose_rule import check_rl001
+from repo_lint.lint_rules.import_layers_rule import check_rl005
+from repo_lint.lint_rules.path_naming_rule import check_rl007
+from repo_lint.lint_rules.root_files_rule import check_rl002
+from repo_lint.lint_rules.sys_path_mutation_rule import check_rl006
 
 RuleCheck = Callable[[Path, StructureSpec | None], list[Diagnostic]]
 

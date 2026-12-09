@@ -27,18 +27,26 @@ purpose = "Matt Pocock skill configuration (issue tracker, triage labels, domain
 purpose = "Architectural decision records created lazily when hard-to-reverse trade-offs arise."
 
 [dirs."src/repo_lint"]
-purpose = "Core repo-lint package: models, structure spec, exclusions, runner, diff ratchet, initializer, stop hook, and CLI."
+purpose = "repo-lint package as a layered chain: entry_points -> lint_run -> lint_rules -> repo_config -> data_models, with starter_repo as a side branch. See [layers.order]."
 
-[dirs."src/repo_lint/rules"]
-purpose = "Individual rule implementations and rule registry for RL001 through RL007."
+[dirs."src/repo_lint/entry_points"]
+purpose = "How a lint gets started: the repo-lint command line and the agent end-of-turn stop hook."
 
-[dirs."src/repo_lint/templates"]
-purpose = "Router directory for starter template profiles bundled with repo-lint."
-role = "router"
-allow_files = false
+[dirs."src/repo_lint/lint_run"]
+purpose = "One lint run: select and run rules, format the report, filter to changed lines, and run ruff/ty on the diff."
+
+[dirs."src/repo_lint/lint_rules"]
+purpose = "The individual rule implementations and rule registry for RL001 through RL007."
+file_pattern = "^[a-z0-9]+(_[a-z0-9]+)+_rule\\.py$"
+
+[dirs."src/repo_lint/repo_config"]
+purpose = "Reading a repository's configuration: structure.toml parsing, the structure map, and path exclusions."
+
+[dirs."src/repo_lint/starter_repo"]
+purpose = "Side branch: creating a new repository: the starter scaffold and its bundled template profiles."
 allowed_subdirs = ["python_uv"]
 
-[dirs."src/repo_lint/templates/python_uv"]
+[dirs."src/repo_lint/starter_repo/python_uv"]
 purpose = "Starter template files for the python-uv repository profile."
 
 [lint]
@@ -48,4 +56,20 @@ ty_paths = ["src"]
 
 [naming]
 code_case = "snake_case"
+docs_case = "kebab-case"
 ban_generic_names = true
+min_words_file = 2
+min_words_dir = 2
+
+# Import direction inside the package: a unit may only import units with a lower number.
+[layers]
+package = "repo_lint"
+require_all_units = true
+
+[layers.order]
+data_models = 0
+repo_config = 1
+lint_rules = 2
+lint_run = 3
+starter_repo = 3
+entry_points = 4

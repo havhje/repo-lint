@@ -4,8 +4,8 @@ import ast
 from dataclasses import dataclass
 from pathlib import Path
 
-from repo_lint.exclusions import SKIP_DIRS, is_excluded, normalize_rel_path
-from repo_lint.models import Diagnostic, LayerSpec, StructureSpec
+from repo_lint.data_models import Diagnostic, LayerSpec, StructureSpec
+from repo_lint.repo_config.path_exclusions import SKIP_DIRS, is_excluded, normalize_rel_path
 
 
 @dataclass(frozen=True)
@@ -226,17 +226,10 @@ def _is_import_allowed(src_unit: str, target_unit: str, layers: LayerSpec) -> bo
     return True
 
 
-def check_rl005(root: Path, spec: StructureSpec | None) -> list[Diagnostic]:
-    """Enforce declarative `[layers]` import boundaries across packages or subpackages."""
-    if spec is None or spec.layers is None:
-        return []
-
-    layers = spec.layers
-    declared_units = set(layers.order) | set(layers.allow)
-    if not declared_units:
-        return []
-
-    pkg_name: str | None = None
+def _collect_unit_files(
+    root: Path, spec: StructureSpec, layers: LayerSpec
+) -> tuple[str | None, list[_SourceUnitFile]]:
+    """Return `(package_name, files)`; package_name is None in workspace mode."""
     unit_files: list[_SourceUnitFile] = []
 
     workspace_pkgs = _discover_workspace_packages(root, spec) if not layers.package else []
@@ -251,38 +244,172 @@ def check_rl005(root: Path, spec: StructureSpec | None) -> list[Diagnostic]:
                         pkg_parts=(),
                     )
                 )
-    else:
-        single_pkg = _resolve_single_package(root, spec, layers)
-        if single_pkg is None:
-            return []
-        pkg_name, pkg_dir = single_pkg
-        for py_file in _walk_python_files(pkg_dir, root, spec):
-            rel_inside_pkg = py_file.relative_to(pkg_dir).parts
-            if len(rel_inside_pkg) >= 2:
-                unit_name = rel_inside_pkg[0]
-            else:
-                stem = Path(rel_inside_pkg[0]).stem
-                if stem == "__init__":
-                    continue
-                unit_name = stem
-            unit_files.append(
-                _SourceUnitFile(
-                    abs_path=py_file,
-                    rel_path=normalize_rel_path(py_file, root=root),
-                    unit=unit_name,
-                    pkg_parts=rel_inside_pkg[:-1],
-                )
+        return None, unit_files
+
+    single_pkg = _resolve_single_package(root, spec, layers)
+    if single_pkg is None:
+        return None, []
+    pkg_name, pkg_dir = single_pkg
+    for py_file in _walk_python_files(pkg_dir, root, spec):
+        rel_inside_pkg = py_file.relative_to(pkg_dir).parts
+        if len(rel_inside_pkg) >= 2:
+            unit_name = rel_inside_pkg[0]
+        else:
+            stem = Path(rel_inside_pkg[0]).stem
+            if stem == "__init__":
+                continue
+            unit_name = stem
+        unit_files.append(
+            _SourceUnitFile(
+                abs_path=py_file,
+                rel_path=normalize_rel_path(py_file, root=root),
+                unit=unit_name,
+                pkg_parts=rel_inside_pkg[:-1],
             )
+        )
+    return pkg_name, unit_files
+
+
+def _parse_import_nodes(source_file: _SourceUnitFile) -> list[ast.Import | ast.ImportFrom]:
+    try:
+        text = source_file.abs_path.read_text(encoding="utf-8")
+        tree = ast.parse(text, filename=str(source_file.abs_path))
+    except (OSError, UnicodeDecodeError, SyntaxError):
+        return []
+    import_nodes = [
+        node for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom))
+    ]
+    import_nodes.sort(key=lambda n: (n.lineno, n.col_offset))
+    return import_nodes
+
+
+def _check_undeclared_units(
+    unit_files: list[_SourceUnitFile], declared_units: set[str]
+) -> list[Diagnostic]:
+    first_file_by_unit: dict[str, str] = {}
+    for source_file in unit_files:
+        if source_file.unit in declared_units:
+            continue
+        current = first_file_by_unit.get(source_file.unit)
+        if current is None or source_file.rel_path < current:
+            first_file_by_unit[source_file.unit] = source_file.rel_path
+
+    return [
+        Diagnostic(
+            rule="RL005",
+            path=rel_path,
+            line=1,
+            message=(
+                f"Unit '{unit}' has no place in the layer order; "
+                "[layers].require_all_units requires every unit to be listed."
+            ),
+            fix=(
+                f"Add '{unit} = <number>' to [layers.order] in structure.toml (lower numbers "
+                "are imported by higher ones), or move the code into a unit that is listed."
+            ),
+        )
+        for unit, rel_path in sorted(first_file_by_unit.items())
+    ]
+
+
+def _find_cycle(graph: dict[str, dict[str, tuple[str, int]]]) -> list[str] | None:
+    """Return one import loop as `[a, b, ..., a]`, chosen deterministically, or None."""
+    done: set[str] = set()
+
+    def _visit(unit: str, trail: list[str]) -> list[str] | None:
+        if unit in trail:
+            return [*trail[trail.index(unit) :], unit]
+        if unit in done:
+            return None
+        trail.append(unit)
+        for target in sorted(graph.get(unit, {})):
+            found = _visit(target, trail)
+            if found is not None:
+                return found
+        trail.pop()
+        done.add(unit)
+        return None
+
+    for start in sorted(graph):
+        found = _visit(start, [])
+        if found is not None:
+            return found
+    return None
+
+
+def _check_import_cycles(
+    unit_files: list[_SourceUnitFile],
+    pkg_name: str | None,
+    layers: LayerSpec,
+    declared_units: set[str],
+) -> list[Diagnostic]:
+    known_units = {source_file.unit for source_file in unit_files}
+    graph: dict[str, dict[str, tuple[str, int]]] = {}
+    for source_file in sorted(unit_files, key=lambda f: f.rel_path):
+        for node in _parse_import_nodes(source_file):
+            for target_unit in _resolve_import_targets(
+                node,
+                pkg_name=pkg_name,
+                pkg_parts=source_file.pkg_parts,
+                layers=layers,
+                declared_units=known_units,
+            ):
+                if target_unit == source_file.unit or target_unit not in known_units:
+                    continue
+                if (
+                    source_file.unit in declared_units
+                    and target_unit in declared_units
+                    and not _is_import_allowed(source_file.unit, target_unit, layers)
+                ):
+                    # Already reported as a layer boundary violation.
+                    continue
+                graph.setdefault(source_file.unit, {}).setdefault(
+                    target_unit, (source_file.rel_path, node.lineno)
+                )
 
     diagnostics: list[Diagnostic] = []
+    while (cycle := _find_cycle(graph)) is not None:
+        rel_path, lineno = graph[cycle[0]][cycle[1]]
+        diagnostics.append(
+            Diagnostic(
+                rule="RL005",
+                path=rel_path,
+                line=lineno,
+                message=(
+                    f"Import loop between units: {' -> '.join(cycle)}. "
+                    "Units must form a one-way chain."
+                ),
+                fix=(
+                    f"Remove the import of '{cycle[1]}' at {rel_path}:{lineno}, or move the "
+                    "code both units need into a lower unit that each can import (or set "
+                    "[layers].detect_cycles = false in structure.toml)."
+                ),
+            )
+        )
+        del graph[cycle[0]][cycle[1]]
+    return diagnostics
+
+
+def check_rl005(root: Path, spec: StructureSpec | None) -> list[Diagnostic]:
+    """Enforce one-way imports between units: no loops, plus the declared `[layers]` order."""
+    effective_spec = spec if spec is not None else StructureSpec()
+    layers = effective_spec.layers if effective_spec.layers is not None else LayerSpec()
+    declared_units = set(layers.order) | set(layers.allow)
+
+    pkg_name, unit_files = _collect_unit_files(root, effective_spec, layers)
+    if not unit_files:
+        return []
+
+    diagnostics: list[Diagnostic] = []
+    if layers.require_all_units:
+        diagnostics.extend(_check_undeclared_units(unit_files, declared_units))
+    if layers.detect_cycles:
+        diagnostics.extend(
+            _check_import_cycles(unit_files, pkg_name, layers, declared_units)
+        )
+
     for source_file in unit_files:
         if source_file.unit not in declared_units:
-            continue
-
-        try:
-            text = source_file.abs_path.read_text(encoding="utf-8")
-            tree = ast.parse(text, filename=str(source_file.abs_path))
-        except (OSError, UnicodeDecodeError, SyntaxError):
             continue
 
         uses_allowlist, allowed_list = _allowed_targets_for(source_file.unit, layers)
@@ -295,14 +422,7 @@ def check_rl005(root: Path, spec: StructureSpec | None) -> list[Diagnostic]:
         if uses_allowlist and not allowed_list:
             allowed_str = "(none)"
 
-        import_nodes = [
-            node
-            for node in ast.walk(tree)
-            if isinstance(node, (ast.Import, ast.ImportFrom))
-        ]
-        import_nodes.sort(key=lambda n: (n.lineno, n.col_offset))
-
-        for node in import_nodes:
+        for node in _parse_import_nodes(source_file):
             target_units = _resolve_import_targets(
                 node,
                 pkg_name=pkg_name,

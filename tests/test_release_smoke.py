@@ -9,20 +9,20 @@ from pathlib import Path
 import pytest
 
 from repo_lint import __version__
-from repo_lint.cli import main
-from repo_lint.rules import ALL_RULES
+from repo_lint.entry_points.command_line import main
+from repo_lint.lint_rules import ALL_RULES
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 EXPECTED_TEMPLATE_FILES: frozenset[str] = frozenset({
-    "repo_lint/templates/python_uv/AGENTS.md.tmpl",
-    "repo_lint/templates/python_uv/GLOSSARY.md.tmpl",
-    "repo_lint/templates/python_uv/ci.yml.tmpl",
-    "repo_lint/templates/python_uv/core.py.tmpl",
-    "repo_lint/templates/python_uv/init.py.tmpl",
-    "repo_lint/templates/python_uv/pyproject.toml.tmpl",
-    "repo_lint/templates/python_uv/structure.toml.tmpl",
-    "repo_lint/templates/python_uv/test_smoke.py.tmpl",
+    "repo_lint/starter_repo/python_uv/AGENTS.md.tmpl",
+    "repo_lint/starter_repo/python_uv/GLOSSARY.md.tmpl",
+    "repo_lint/starter_repo/python_uv/ci.yml.tmpl",
+    "repo_lint/starter_repo/python_uv/project_summary.py.tmpl",
+    "repo_lint/starter_repo/python_uv/init.py.tmpl",
+    "repo_lint/starter_repo/python_uv/pyproject.toml.tmpl",
+    "repo_lint/starter_repo/python_uv/structure.toml.tmpl",
+    "repo_lint/starter_repo/python_uv/test_smoke.py.tmpl",
 })
 
 

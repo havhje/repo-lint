@@ -5,10 +5,11 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from repo_lint.initializer import format_init_result, init_repository
-from repo_lint.models import ConfigError, RepoLintError
-from repo_lint.runner import format_human, format_json, parse_rules_arg, run_lint
-from repo_lint.structure_spec import format_structure_map, load_structure_spec
+from repo_lint.data_models import ConfigError, RepoLintError
+from repo_lint.lint_run.rule_runner import format_human, format_json, parse_rules_arg, run_lint
+from repo_lint.repo_config.structure_map import format_structure_map
+from repo_lint.repo_config.structure_spec import load_structure_spec
+from repo_lint.starter_repo.starter_scaffold import format_init_result, init_repository
 
 
 def build_parser() -> argparse.ArgumentParser:

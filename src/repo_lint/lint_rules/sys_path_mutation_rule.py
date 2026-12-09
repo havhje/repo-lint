@@ -5,8 +5,8 @@ import os
 from collections.abc import Iterator
 from pathlib import Path
 
-from repo_lint.exclusions import SKIP_DIRS, is_excluded, normalize_rel_path
-from repo_lint.models import Diagnostic, StructureSpec
+from repo_lint.data_models import Diagnostic, StructureSpec
+from repo_lint.repo_config.path_exclusions import SKIP_DIRS, is_excluded, normalize_rel_path
 
 DEFAULT_SOURCE_PATHS: tuple[str, ...] = ("src", "packages/*/src")
 MUTATING_METHODS: frozenset[str] = frozenset({

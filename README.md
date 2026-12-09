@@ -77,13 +77,13 @@ repo-lint init [--root PATH] [--package-name NAME] [--dry-run] [--profile python
 | `RL002` | Root and package layout hygiene | Flags loose `.py` or `.db` files at repository root (unless listed in `[layout].allow_root_files`) and verifies declared `[layout].package_roots` contain `pyproject.toml`, `src/`, `tests/`, and no loose `.py` files directly inside the package root. |
 | `RL003` | `AGENTS.md` and `CLAUDE.md` parity | Ensures every `CLAUDE.md` has a sibling `AGENTS.md` and is either a valid symlink to `AGENTS.md` or a regular file containing `@AGENTS.md`. |
 | `RL004` | Python comment hygiene | Tokenizes Python comments (`tokenize.COMMENT`, ignoring strings/docstrings) and flags decorative `# ----`/`# ====`/`# ####` banners, bare `# noqa` without explicit rule codes, and untracked `# HACK`/`# FIXME`/`# TEMPORARY` comments lacking `#<num>` or a URL. |
-| `RL005` | Declarative layer boundaries | Opt-in via `[layers]`. Checks AST `import` / `from ... import` statements (including relative imports) between workspace packages (`packages/*/src`) or single-package subpackages (`src/<pkg>/<unit>`), rejecting forbidden upward or cross-layer imports. Silent no-op when `[layers]` is absent. |
+| `RL005` | One-way imports between units | Checks AST `import` / `from ... import` statements (including relative imports) between workspace packages (`packages/*/src`) or single-package units (`src/<pkg>/<unit>`, a subpackage or a top-level module). Always reports import loops between units, even without `[layers]` (disable with `[layers].detect_cycles = false`). With `[layers.order]`, rejects upward or cross-layer imports; with `[layers].require_all_units = true`, every unit must be listed in the order. `repo-lint --map` prints the order top to bottom. |
 | `RL006` | No runtime `sys.path` mutation | Parses AST across source roots and forbids mutating calls (`append`, `insert`, `extend`, `remove`, `pop`, `clear`, `reverse`, `sort`) or assignments/deletions targeting `sys.path` (including `import sys as ...` and `from sys import path as ...`). |
-| `RL007` | Deterministic naming guardrails | Bans **junk-drawer names** (`utils`, `helpers`, `common`, `misc`, `shared`, `stuff`, `temp`, `tmp`, `old`, `new`, `v2`, `v3`, `final`, `backup`, `copy`) in code roots, enforces `[naming].code_case` (`snake_case` by default), optional `[naming].docs_case` under `docs/` and `skills/`, and per-directory `file_pattern` / `subdir_pattern` regexes. |
+| `RL007` | Deterministic naming guardrails | Bans **junk-drawer names** (`utils`, `helpers`, `common`, `misc`, `shared`, `stuff`, `temp`, `tmp`, `old`, `new`, `v2`, `v3`, `final`, `backup`, `copy`) in code roots, enforces `[naming].code_case` (`snake_case` by default), optional `[naming].docs_case` under `docs/` and `skills/`, optional minimum word counts for code file and directory names (`min_words_file`, `min_words_dir`; words are split on `_` and `-`), and per-directory `file_pattern` / `subdir_pattern` regexes. |
 
 ## `structure.toml` reference
 
-All tables in `structure.toml` are optional. When `structure.toml` is absent, `RL001` and `RL005` are no-ops while `RL002`, `RL003`, `RL004`, `RL006`, and `RL007` run with safe defaults. Invalid TOML, wrong types, limits `< 1`, invalid naming cases, or invalid regexes exit `2`.
+All tables in `structure.toml` are optional. When `structure.toml` is absent, `RL001` is a no-op and `RL005` only reports import loops, while `RL002`, `RL003`, `RL004`, `RL006`, and `RL007` run with safe defaults. Invalid TOML, wrong types, limits `< 1`, invalid naming cases, or invalid regexes exit `2`.
 
 Built-in exclusions always skip dot-files/dot-directories (`.git`, `.github`, `.venv`, `.scratch`, etc.), common build/cache directories (`__pycache__`, `.pytest_cache`, `.ruff_cache`, `.mypy_cache`, `node_modules`, `dist`, `build`), and Git-ignored paths inside Git repositories (disable via `[lint].respect_gitignore = false`).
 
@@ -146,11 +146,16 @@ docs_case = "kebab-case"       # optional: "kebab-case" | "snake_case" | "none" 
 ban_generic_names = true
 # banned_names = ["utils", "helpers"]      # optional full override of default banned set
 allow_names = ["common"]                   # subtracted from banned_names
+min_words_file = 2             # optional: minimum words in a .py file name (default 1 = off)
+min_words_dir = 2              # optional: minimum words in a code directory name (default 1 = off)
+word_count_exempt = ["cli"]    # names skipped by the two word-count checks
 
-# Opt-in import layer boundaries (RL005)
+# Import layer boundaries (RL005)
 [layers]
 package = "my_pkg"             # optional for single-package mode under src/<package>/
 allow_same_layer = false       # applies to [layers.order] checks
+require_all_units = true       # every unit must appear in [layers.order] or [layers.allow] (default false)
+detect_cycles = true           # report import loops between units, also without an order (default true)
 
 [layers.order]
 models = 0
@@ -183,7 +188,7 @@ repo-lint init
    - `structure.toml`
    - `GLOSSARY.md`
    - `AGENTS.md` and `CLAUDE.md` (symlinked to `AGENTS.md`)
-   - `src/<package_name>/__init__.py` and `src/<package_name>/core.py`
+   - `src/<package_name>/__init__.py` and `src/<package_name>/project_summary.py`
    - `tests/test_smoke.py`
    - `.github/workflows/ci.yml`
 4. **Verify immediately**:

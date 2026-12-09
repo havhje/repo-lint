@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from repo_lint import hook
-from repo_lint.hook import run_hook
+from repo_lint.entry_points import agent_stop_hook as hook
+from repo_lint.entry_points.agent_stop_hook import run_hook
 
 STRUCTURE_TOML = """
 [roots]
@@ -335,7 +335,7 @@ def test_module_entrypoint_reads_stdin_and_emits_json(tmp_path: Path) -> None:
     _write(repo, "src/pkg/utils.py", "x = 1\n")
 
     proc = subprocess.run(
-        [sys.executable, "-m", "repo_lint.hook", "claude", *LINT_ONLY],
+        [sys.executable, "-m", "repo_lint.entry_points.agent_stop_hook", "claude", *LINT_ONLY],
         input=json.dumps(_stop_payload("claude", repo)),
         capture_output=True,
         text=True,

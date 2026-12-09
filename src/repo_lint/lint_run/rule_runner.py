@@ -4,14 +4,7 @@ import json
 from collections.abc import Sequence
 from pathlib import Path
 
-from repo_lint.diff_ratchet import (
-    compute_diff_scope,
-    filter_diagnostics_for_diff,
-    run_ruff_diff,
-    run_ty_diff,
-)
-from repo_lint.exclusions import attach_gitignore_exclusions
-from repo_lint.models import (
+from repo_lint.data_models import (
     ConfigError,
     Diagnostic,
     LintResult,
@@ -19,8 +12,14 @@ from repo_lint.models import (
     ToolDiffResult,
     ToolExecutionError,
 )
-from repo_lint.rules import ALL_RULES, RULE_CHECKS, RULE_TITLES
-from repo_lint.structure_spec import load_structure_spec
+from repo_lint.lint_rules import ALL_RULES, RULE_CHECKS, RULE_TITLES
+from repo_lint.lint_run.changed_lines_filter import (
+    compute_diff_scope,
+    filter_diagnostics_for_diff,
+)
+from repo_lint.lint_run.tool_diff_checks import run_ruff_diff, run_ty_diff
+from repo_lint.repo_config.path_exclusions import attach_gitignore_exclusions
+from repo_lint.repo_config.structure_spec import load_structure_spec
 
 
 def parse_rules_arg(raw: str | None) -> list[str]:

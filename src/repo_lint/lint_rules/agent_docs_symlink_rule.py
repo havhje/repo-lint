@@ -3,8 +3,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from repo_lint.exclusions import SKIP_DIRS, is_excluded, normalize_rel_path
-from repo_lint.models import Diagnostic, StructureSpec
+from repo_lint.data_models import Diagnostic, StructureSpec
+from repo_lint.repo_config.path_exclusions import SKIP_DIRS, is_excluded, normalize_rel_path
 
 
 def _check_claude_entry(

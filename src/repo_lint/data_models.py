@@ -52,13 +52,15 @@ class DirSpec:
 
 @dataclass(frozen=True)
 class LayerSpec:
-    """Opt-in `[layers]` specification for RL005."""
+    """`[layers]` specification for RL005."""
 
     order: dict[str, int] = field(default_factory=dict)
     allow: dict[str, frozenset[str]] = field(default_factory=dict)
     module_map: dict[str, str] = field(default_factory=dict)
     package: str | None = None
     allow_same_layer: bool = False
+    require_all_units: bool = False
+    detect_cycles: bool = True
 
 
 @dataclass(frozen=True)
@@ -89,6 +91,9 @@ class StructureSpec:
     ban_generic_names: bool = True
     banned_names: frozenset[str] | None = None
     allow_names: frozenset[str] = frozenset()
+    min_words_file: int = 1
+    min_words_dir: int = 1
+    word_count_exempt: frozenset[str] = frozenset()
     layers: LayerSpec | None = None
 
 

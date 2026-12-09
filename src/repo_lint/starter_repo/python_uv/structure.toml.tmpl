@@ -23,3 +23,15 @@ ty_paths = ["src"]
 [naming]
 code_case = "snake_case"
 ban_generic_names = true
+min_words_file = 2
+min_words_dir = 2
+word_count_exempt = ["{{package_name}}"]
+
+# Import direction inside the package: a unit may only import units with a lower number.
+# Every new top-level module or subpackage must be given a place here.
+[layers]
+package = "{{package_name}}"
+require_all_units = true
+
+[layers.order]
+project_summary = 0

@@ -8,9 +8,9 @@ from pathlib import Path
 
 import pytest
 
-from repo_lint.cli import main
-from repo_lint.rules import ALL_RULES as REGISTERED_RULES
-from repo_lint.runner import run_lint
+from repo_lint.entry_points.command_line import main
+from repo_lint.lint_rules import ALL_RULES as REGISTERED_RULES
+from repo_lint.lint_run.rule_runner import run_lint
 
 
 def _run_tool(
@@ -40,7 +40,7 @@ def test_init_scaffolds_clean_project_passing_all_rules_ruff_and_pytest(tmp_path
         "AGENTS.md",
         "CLAUDE.md",
         "src/sample_app_v1/__init__.py",
-        "src/sample_app_v1/core.py",
+        "src/sample_app_v1/project_summary.py",
         "tests/test_smoke.py",
         ".github/workflows/ci.yml",
     ]
@@ -98,8 +98,8 @@ def test_init_package_name_override_and_root_before_subcommand(
     assert exit_code == 0
     assert captured.err == ""
     assert "CREATE src/billing_engine/__init__.py" in captured.out
-    assert "CREATE src/billing_engine/core.py" in captured.out
-    assert (target / "src" / "billing_engine" / "core.py").is_file()
+    assert "CREATE src/billing_engine/project_summary.py" in captured.out
+    assert (target / "src" / "billing_engine" / "project_summary.py").is_file()
     assert run_lint(target).diagnostics == ()
 
     pytest_proc = _run_tool(
@@ -195,7 +195,8 @@ def test_init_is_idempotent_and_reports_create_vs_skip(
     custom_agents = "# Custom AGENTS\n"
     custom_core = "def describe_project() -> str:\n    return 'custom'\n"
     (target / "AGENTS.md").write_text(custom_agents, encoding="utf-8")
-    (target / "src" / "clean_service" / "core.py").write_text(custom_core, encoding="utf-8")
+    summary_path = target / "src" / "clean_service" / "project_summary.py"
+    summary_path.write_text(custom_core, encoding="utf-8")
     (target / "GLOSSARY.md").unlink()
 
     exit_rerun = main(["init", "--root", str(target)])
@@ -205,12 +206,12 @@ def test_init_is_idempotent_and_reports_create_vs_skip(
     assert captured.err == ""
     assert "CREATE GLOSSARY.md" in captured.out
     assert "SKIP AGENTS.md" in captured.out
-    assert "SKIP src/clean_service/core.py" in captured.out
+    assert "SKIP src/clean_service/project_summary.py" in captured.out
     assert "SKIP CLAUDE.md" in captured.out
     assert "Summary: 1 created, 8 skipped." in captured.out
 
     assert (target / "AGENTS.md").read_text(encoding="utf-8") == custom_agents
-    assert (target / "src" / "clean_service" / "core.py").read_text(encoding="utf-8") == custom_core
+    assert summary_path.read_text(encoding="utf-8") == custom_core
     assert (target / "GLOSSARY.md").is_file()
 
 
@@ -242,7 +243,7 @@ def test_init_dry_run_makes_zero_filesystem_writes(
     assert "SKIP pyproject.toml" in captured_partial.out
     assert "SKIP AGENTS.md" in captured_partial.out
     assert "CREATE structure.toml" in captured_partial.out
-    assert "CREATE src/partial_repo/core.py" in captured_partial.out
+    assert "CREATE src/partial_repo/project_summary.py" in captured_partial.out
     assert "Summary: 7 created, 2 skipped." in captured_partial.out
     assert sorted(p.name for p in partial.iterdir()) == ["AGENTS.md", "pyproject.toml"]
 

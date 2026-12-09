@@ -8,23 +8,22 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, TextIO
 
-from repo_lint.diff_ratchet import (
-    compute_diff_scope,
-    filter_diagnostics_for_diff,
-    run_ruff_diff,
-    run_ty_diff,
-)
-from repo_lint.exclusions import normalize_rel_path
-from repo_lint.models import (
+from repo_lint.data_models import (
     ConfigError,
     DiffScope,
     LintResult,
     ToolDiffResult,
     ToolExecutionError,
 )
-from repo_lint.rules import ALL_RULES
-from repo_lint.runner import format_human, run_rules
-from repo_lint.structure_spec import load_structure_spec
+from repo_lint.lint_rules import ALL_RULES
+from repo_lint.lint_run.changed_lines_filter import (
+    compute_diff_scope,
+    filter_diagnostics_for_diff,
+)
+from repo_lint.lint_run.rule_runner import format_human, run_rules
+from repo_lint.lint_run.tool_diff_checks import run_ruff_diff, run_ty_diff
+from repo_lint.repo_config.path_exclusions import normalize_rel_path
+from repo_lint.repo_config.structure_spec import load_structure_spec
 
 MAX_REASON_CHARS = 6000
 JSON_HARNESSES: frozenset[str] = frozenset({"claude", "codex", "agy"})

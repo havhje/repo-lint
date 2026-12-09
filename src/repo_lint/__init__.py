@@ -1,19 +1,6 @@
 from __future__ import annotations
 
-from repo_lint.diff_ratchet import (
-    compute_diff_scope,
-    filter_diagnostics_for_diff,
-    run_ruff_diff,
-    run_ty_diff,
-)
-from repo_lint.exclusions import SKIP_DIRS, is_excluded
-from repo_lint.initializer import (
-    InitAction,
-    InitResult,
-    format_init_result,
-    init_repository,
-)
-from repo_lint.models import (
+from repo_lint.data_models import (
     DEFAULT_BANNED_NAMES,
     ConfigError,
     Diagnostic,
@@ -26,15 +13,30 @@ from repo_lint.models import (
     ToolDiffResult,
     ToolExecutionError,
 )
-from repo_lint.rules import ALL_RULES, LINE_SCOPED_RULES, RULE_CHECKS, RULE_TITLES
-from repo_lint.runner import format_human, format_json, parse_rules_arg, run_lint, run_rules
-from repo_lint.structure_spec import (
-    format_structure_map,
-    is_governed_structural_dir,
-    load_structure_spec,
+from repo_lint.lint_rules import ALL_RULES, LINE_SCOPED_RULES, RULE_CHECKS, RULE_TITLES
+from repo_lint.lint_run.changed_lines_filter import (
+    compute_diff_scope,
+    filter_diagnostics_for_diff,
+)
+from repo_lint.lint_run.rule_runner import (
+    format_human,
+    format_json,
+    parse_rules_arg,
+    run_lint,
+    run_rules,
+)
+from repo_lint.lint_run.tool_diff_checks import run_ruff_diff, run_ty_diff
+from repo_lint.repo_config.path_exclusions import SKIP_DIRS, is_excluded
+from repo_lint.repo_config.structure_map import format_structure_map
+from repo_lint.repo_config.structure_spec import is_governed_structural_dir, load_structure_spec
+from repo_lint.starter_repo.starter_scaffold import (
+    InitAction,
+    InitResult,
+    format_init_result,
+    init_repository,
 )
 
-__version__ = "0.1.1"
+__version__ = "0.2.0"
 
 __all__ = [
     "ALL_RULES",

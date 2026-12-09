@@ -5,8 +5,8 @@ import re
 import tokenize
 from pathlib import Path
 
-from repo_lint.exclusions import SKIP_DIRS, is_excluded, normalize_rel_path
-from repo_lint.models import Diagnostic, StructureSpec
+from repo_lint.data_models import Diagnostic, StructureSpec
+from repo_lint.repo_config.path_exclusions import SKIP_DIRS, is_excluded, normalize_rel_path
 
 _BANNER_RE = re.compile(r"^#\s*([-=#])\1{3,}")
 _NOQA_RE = re.compile(r"(?:^#\s*(?:ruff:\s*)?|\s#\s*)noqa\b(.*)$", re.IGNORECASE)

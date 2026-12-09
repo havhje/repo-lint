@@ -11,16 +11,15 @@ from pathlib import Path
 
 import pytest
 
-from repo_lint import diff_ratchet
-from repo_lint.cli import main
-from repo_lint.diff_ratchet import (
+from repo_lint.data_models import Diagnostic, StructureSpec, ToolExecutionError
+from repo_lint.entry_points.command_line import main
+from repo_lint.lint_run import tool_diff_checks
+from repo_lint.lint_run.changed_lines_filter import (
     compute_diff_scope,
     filter_diagnostics_for_diff,
-    run_ruff_diff,
-    run_ty_diff,
 )
-from repo_lint.models import Diagnostic, StructureSpec, ToolExecutionError
-from repo_lint.runner import run_lint
+from repo_lint.lint_run.rule_runner import run_lint
+from repo_lint.lint_run.tool_diff_checks import run_ruff_diff, run_ty_diff
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -619,7 +618,7 @@ sys.exit(0)
     )
     stub_uvx.chmod(stub_uvx.stat().st_mode | stat.S_IXUSR)
     monkeypatch.setattr(
-        diff_ratchet.shutil,
+        tool_diff_checks.shutil,
         "which",
         lambda name: str(stub_uvx) if name == "uvx" else None,
     )
@@ -724,7 +723,7 @@ def test_diff_error_conditions_exit_2_even_with_report_only(
     # 4. Missing ty and uvx -> exit 2 even with --report-only
     _git(repo, "checkout", "-b", "feature")
     (repo / "src" / "pkg" / "mod.py").write_text("x = 2\n", encoding="utf-8")
-    monkeypatch.setattr(diff_ratchet.shutil, "which", lambda name: None)
+    monkeypatch.setattr(tool_diff_checks.shutil, "which", lambda name: None)
     code_missing_ty = main(
         ["--root", str(repo), "--diff", "main", "--check-ty-diff", "--report-only"]
     )
@@ -744,19 +743,19 @@ def test_tool_resolvers_prefer_target_venv_and_fall_back_to_uvx(
     ruff_exe.write_text("#!/bin/sh\n", encoding="utf-8")
     ty_exe.write_text("#!/bin/sh\n", encoding="utf-8")
 
-    assert diff_ratchet._resolve_ruff_command(tmp_path) == [str(ruff_exe)]
-    assert diff_ratchet._resolve_ty_command(tmp_path) == [str(ty_exe)]
+    assert tool_diff_checks._resolve_ruff_command(tmp_path) == [str(ruff_exe)]
+    assert tool_diff_checks._resolve_ty_command(tmp_path) == [str(ty_exe)]
 
     plain_root = tmp_path / "no_venv"
     plain_root.mkdir()
-    monkeypatch.setattr(diff_ratchet.importlib.util, "find_spec", lambda name: None)
+    monkeypatch.setattr(tool_diff_checks.importlib.util, "find_spec", lambda name: None)
     monkeypatch.setattr(
-        diff_ratchet.shutil,
+        tool_diff_checks.shutil,
         "which",
         lambda name: "/usr/bin/uvx" if name == "uvx" else None,
     )
-    assert diff_ratchet._resolve_ruff_command(plain_root) == ["/usr/bin/uvx", "ruff"]
-    assert diff_ratchet._resolve_ty_command(plain_root) == [
+    assert tool_diff_checks._resolve_ruff_command(plain_root) == ["/usr/bin/uvx", "ruff"]
+    assert tool_diff_checks._resolve_ty_command(plain_root) == [
         "/usr/bin/uvx",
         "--from",
         "ty==1.3.0",

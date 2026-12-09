@@ -8,18 +8,25 @@ from pathlib import Path
 
 import pytest
 
-from repo_lint import exclusions, runner
-from repo_lint.cli import main
-from repo_lint.exclusions import SKIP_DIRS, is_excluded, normalize_rel_path
-from repo_lint.models import (
+from repo_lint.data_models import (
     ConfigError,
     Diagnostic,
     LintResult,
     StructureSpec,
     ToolDiffResult,
 )
-from repo_lint.rules import ALL_RULES, RULE_CHECKS, RULE_TITLES
-from repo_lint.runner import format_human, format_json, parse_rules_arg, run_lint, run_rules
+from repo_lint.entry_points.command_line import main
+from repo_lint.lint_rules import ALL_RULES, RULE_CHECKS, RULE_TITLES
+from repo_lint.lint_run import rule_runner as runner
+from repo_lint.lint_run.rule_runner import (
+    format_human,
+    format_json,
+    parse_rules_arg,
+    run_lint,
+    run_rules,
+)
+from repo_lint.repo_config import path_exclusions as exclusions
+from repo_lint.repo_config.path_exclusions import SKIP_DIRS, is_excluded, normalize_rel_path
 
 
 def _run_cli_subprocess(
@@ -31,7 +38,7 @@ def _run_cli_subprocess(
     if cli_bin.exists():
         cmd = [str(cli_bin), *args]
     else:
-        cmd = [sys.executable, "-m", "repo_lint.cli", *args]
+        cmd = [sys.executable, "-m", "repo_lint.entry_points.command_line", *args]
     env = dict(os.environ)
     src_path = str(Path(__file__).resolve().parents[1] / "src")
     existing_pythonpath = env.get("PYTHONPATH", "")
@@ -460,5 +467,5 @@ def test_exclusions_skip_dirs_dot_dirs_ignore_roots_and_lint_exclude(tmp_path: P
     assert is_excluded("fixtures/sub/sample.py", spec) is True
 
     # Normal tracked files remain included
-    assert is_excluded("src/repo_lint/cli.py", spec) is False
+    assert is_excluded("src/repo_lint/entry_points/command_line.py", spec) is False
     assert is_excluded("tests/test_cli_and_runner.py", spec) is False

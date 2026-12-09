@@ -4,10 +4,10 @@ from pathlib import Path
 
 import pytest
 
-from repo_lint.cli import main
-from repo_lint.models import ConfigError
-from repo_lint.runner import run_rules
-from repo_lint.structure_spec import load_structure_spec
+from repo_lint.data_models import ConfigError
+from repo_lint.entry_points.command_line import main
+from repo_lint.lint_run.rule_runner import run_rules
+from repo_lint.repo_config.structure_spec import load_structure_spec
 
 
 def _write_toml(root: Path, content: str) -> None:
@@ -232,3 +232,39 @@ def test_rl007_dir_patterns_and_invalid_regex_exits_2(
     assert exit_code == 2
     assert captured.out == ""
     assert captured.err.startswith("Error: ")
+
+
+def test_rl007_min_words_for_files_and_dirs_with_exemptions(tmp_path: Path) -> None:
+    pkg = tmp_path / "src" / "my_app"
+    (pkg / "rules").mkdir(parents=True)
+    (pkg / "lint_rules").mkdir()
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "runner.py").write_text("x = 1\n", encoding="utf-8")
+    (pkg / "cli.py").write_text("x = 1\n", encoding="utf-8")
+    (pkg / "rule_runner.py").write_text("x = 1\n", encoding="utf-8")
+    (pkg / "notes.txt").write_text("not code\n", encoding="utf-8")
+
+    # Off by default: one-word names stay legal without configuration.
+    assert run_rules(tmp_path, selected_rules=["RL007"]) == []
+
+    _write_toml(
+        tmp_path,
+        """
+        [naming]
+        min_words_file = 2
+        min_words_dir = 2
+        word_count_exempt = ["cli"]
+        """,
+    )
+    diags = run_rules(tmp_path, selected_rules=["RL007"])
+    assert [(d.path, d.line) for d in diags] == [
+        ("src/my_app/rules", 1),
+        ("src/my_app/runner.py", 1),
+    ]
+    assert "[naming].min_words_dir requires at least 2" in diags[0].message
+    assert "[naming].min_words_file requires at least 2" in diags[1].message
+    assert "word_count_exempt" in diags[1].fix
+
+    _write_toml(tmp_path, "[naming]\nmin_words_file = 0\n")
+    with pytest.raises(ConfigError):
+        run_rules(tmp_path, selected_rules=["RL007"])

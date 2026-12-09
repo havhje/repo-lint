@@ -2,9 +2,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from repo_lint.exclusions import SKIP_DIRS, is_excluded
-from repo_lint.models import Diagnostic, StructureSpec
-from repo_lint.structure_spec import is_governed_structural_dir
+from repo_lint.data_models import Diagnostic, StructureSpec
+from repo_lint.repo_config.path_exclusions import SKIP_DIRS, is_excluded
+from repo_lint.repo_config.structure_spec import is_governed_structural_dir
 
 ROUTER_ALLOWED_FILES: frozenset[str] = frozenset({
     "__init__.py",

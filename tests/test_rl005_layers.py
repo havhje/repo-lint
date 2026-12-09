@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from repo_lint.cli import main
-from repo_lint.runner import run_rules
+from repo_lint.entry_points.command_line import main
+from repo_lint.lint_run.rule_runner import run_rules
 
 
 def _write_toml(root: Path, content: str) -> None:
@@ -213,3 +213,55 @@ def test_rl005_workspace_mode_module_map_and_allow_overrides(tmp_path: Path) -> 
     ]
     assert "allowed imports: adapters" in diags[0].message
     assert "allowed imports: (none)" in diags[2].message
+
+
+def test_rl005_import_loop_detected_without_layers_and_can_be_disabled(tmp_path: Path) -> None:
+    pkg = tmp_path / "src" / "myapp"
+    (pkg / "orders").mkdir(parents=True)
+    (pkg / "billing").mkdir()
+    (pkg / "orders" / "order_book.py").write_text(
+        "from myapp.billing.invoice_maker import make\n", encoding="utf-8"
+    )
+    (pkg / "billing" / "invoice_maker.py").write_text(
+        "x = 1\nfrom myapp.orders import order_book\n", encoding="utf-8"
+    )
+    (pkg / "plain_module.py").write_text("from myapp.billing import invoice_maker\n")
+
+    diags = run_rules(tmp_path, selected_rules=["RL005"])
+    assert [(d.path, d.line) for d in diags] == [("src/myapp/billing/invoice_maker.py", 2)]
+    assert "Import loop between units: billing -> orders -> billing." in diags[0].message
+    assert "src/myapp/billing/invoice_maker.py:2" in diags[0].fix
+
+    _write_toml(tmp_path, "[layers]\ndetect_cycles = false\n")
+    assert run_rules(tmp_path, selected_rules=["RL005"]) == []
+
+
+def test_rl005_require_all_units_flags_units_missing_from_order(tmp_path: Path) -> None:
+    pkg = tmp_path / "src" / "myapp"
+    (pkg / "domain").mkdir(parents=True)
+    (pkg / "floating").mkdir()
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "domain" / "entities.py").write_text("x = 1\n", encoding="utf-8")
+    (pkg / "floating" / "b_file.py").write_text("x = 1\n", encoding="utf-8")
+    (pkg / "floating" / "a_file.py").write_text("x = 1\n", encoding="utf-8")
+    (pkg / "loose_file.py").write_text("x = 1\n", encoding="utf-8")
+
+    toml = """
+        [layers]
+        package = "myapp"
+        {flag}
+
+        [layers.order]
+        domain = 0
+        """
+    _write_toml(tmp_path, toml.format(flag=""))
+    assert run_rules(tmp_path, selected_rules=["RL005"]) == []
+
+    _write_toml(tmp_path, toml.format(flag="require_all_units = true"))
+    diags = run_rules(tmp_path, selected_rules=["RL005"])
+    assert [(d.path, d.line) for d in diags] == [
+        ("src/myapp/floating/a_file.py", 1),
+        ("src/myapp/loose_file.py", 1),
+    ]
+    assert "Unit 'floating' has no place in the layer order" in diags[0].message
+    assert "Add 'loose_file = <number>' to [layers.order]" in diags[1].fix

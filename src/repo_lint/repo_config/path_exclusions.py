@@ -5,7 +5,7 @@ import subprocess
 from dataclasses import replace
 from pathlib import Path
 
-from repo_lint.models import StructureSpec
+from repo_lint.data_models import StructureSpec
 
 SKIP_DIRS: frozenset[str] = frozenset({
     ".git",

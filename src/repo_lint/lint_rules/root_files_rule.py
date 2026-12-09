@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from repo_lint.exclusions import is_excluded, normalize_rel_path
-from repo_lint.models import Diagnostic, StructureSpec
+from repo_lint.data_models import Diagnostic, StructureSpec
+from repo_lint.repo_config.path_exclusions import is_excluded, normalize_rel_path
 
 ROOT_BANNED_EXTENSIONS: frozenset[str] = frozenset({".py", ".db"})
 

@@ -3,8 +3,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from repo_lint.exclusions import SKIP_DIRS, is_excluded, normalize_rel_path
-from repo_lint.models import DEFAULT_BANNED_NAMES, Diagnostic, StructureSpec
+from repo_lint.data_models import DEFAULT_BANNED_NAMES, Diagnostic, StructureSpec
+from repo_lint.repo_config.path_exclusions import SKIP_DIRS, is_excluded, normalize_rel_path
 
 CODE_CASE_PATTERNS: dict[str, re.Pattern[str]] = {
     "snake_case": re.compile(r"^[a-z][a-z0-9_]*$"),
@@ -30,6 +30,29 @@ DOCS_EXEMPT_STEMS: frozenset[str] = frozenset({
 
 def _is_dunder_stem(stem: str) -> bool:
     return len(stem) > 4 and stem.startswith("__") and stem.endswith("__")
+
+
+def _count_words(name: str) -> int:
+    return sum(1 for part in re.split(r"[_-]+", name) if part)
+
+
+def _too_few_words(
+    name: str, child_rel: str, kind: str, setting: str, minimum: int
+) -> Diagnostic:
+    return Diagnostic(
+        rule="RL007",
+        path=child_rel,
+        line=1,
+        message=(
+            f"{kind} name '{name}' in '{child_rel}' has {_count_words(name)} word(s); "
+            f"[naming].{setting} requires at least {minimum}."
+        ),
+        fix=(
+            f"Rename '{child_rel}' to at least {minimum} words that say what it holds or "
+            f"does, such as 'rule_runner' instead of 'runner' (or add '{name}' to "
+            "[naming].word_count_exempt in structure.toml)."
+        ),
+    )
 
 
 def _resolve_code_roots(root: Path, spec: StructureSpec) -> list[tuple[Path, str]]:
@@ -145,6 +168,16 @@ def _check_code_roots(root: Path, spec: StructureSpec) -> list[Diagnostic]:
                                 ),
                             )
                         )
+                    if (
+                        _count_words(entry.name) < spec.min_words_dir
+                        and entry.name.lower() not in spec.word_count_exempt
+                    ):
+                        diagnostics.append(
+                            _too_few_words(
+                                entry.name, child_rel, "Directory", "min_words_dir",
+                                spec.min_words_dir,
+                            )
+                        )
                 _walk(entry, child_rel)
             elif entry.is_file():
                 if entry.name.startswith(".") or is_excluded(child_rel, spec):
@@ -192,6 +225,17 @@ def _check_code_roots(root: Path, spec: StructureSpec) -> list[Diagnostic]:
                                 f"Rename '{child_rel}' to {spec.code_case} (or configure "
                                 "[naming].code_case in structure.toml)."
                             ),
+                        )
+                    )
+
+                if (
+                    entry.suffix.lower() == ".py"
+                    and _count_words(stem) < spec.min_words_file
+                    and stem.lower() not in spec.word_count_exempt
+                ):
+                    diagnostics.append(
+                        _too_few_words(
+                            stem, child_rel, "File", "min_words_file", spec.min_words_file
                         )
                     )
 
@@ -341,7 +385,7 @@ def _check_dir_patterns(root: Path, spec: StructureSpec) -> list[Diagnostic]:
 
 
 def check_rl007(root: Path, spec: StructureSpec | None) -> list[Diagnostic]:
-    """Enforce junk-drawer bans, naming casing, and per-directory regex patterns."""
+    """Enforce junk-drawer bans, naming casing, minimum word counts, and per-directory patterns."""
     effective_spec = spec if spec is not None else StructureSpec()
     diagnostics: list[Diagnostic] = []
     diagnostics.extend(_check_code_roots(root, effective_spec))

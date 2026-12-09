@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from repo_lint.models import ConfigError
-from repo_lint.runner import run_lint
+from repo_lint.data_models import ConfigError
+from repo_lint.lint_run.rule_runner import run_lint
 
 
 def _init_git_repo(root: Path) -> None:

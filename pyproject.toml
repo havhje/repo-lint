@@ -4,15 +4,15 @@ build-backend = "uv_build"
 
 [project]
 name = "repo-lint"
-version = "0.1.1"
+version = "0.2.0"
 description = "Zero-dependency repository structure linter, PR diff ratchet, and starter template generator."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = []
 
 [project.scripts]
-repo-lint = "repo_lint.cli:main"
-repo-lint-hook = "repo_lint.hook:main"
+repo-lint = "repo_lint.entry_points.command_line:main"
+repo-lint-hook = "repo_lint.entry_points.agent_stop_hook:main"
 
 [dependency-groups]
 dev = [

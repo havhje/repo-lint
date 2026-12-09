@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from repo_lint.cli import main
-from repo_lint.runner import run_lint, run_rules
+from repo_lint.entry_points.command_line import main
+from repo_lint.lint_run.rule_runner import run_lint, run_rules
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 

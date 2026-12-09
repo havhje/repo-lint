@@ -5,12 +5,12 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-from repo_lint.exclusions import (
+from repo_lint.data_models import ConfigError, DirSpec, LayerSpec, StructureSpec
+from repo_lint.repo_config.path_exclusions import (
     attach_gitignore_exclusions,
     is_excluded,
     normalize_rel_path,
 )
-from repo_lint.models import ConfigError, DirSpec, LayerSpec, StructureSpec
 
 VALID_NAMING_CASES: frozenset[str] = frozenset({"snake_case", "kebab-case", "none", "any"})
 PURPOSE_EXEMPT_DIR_NAMES: frozenset[str] = frozenset({"tests", "docs"})
@@ -158,6 +158,16 @@ def _parse_layers(layers_table: dict[str, Any]) -> LayerSpec:
         if "allow_same_layer" in layers_table
         else False
     )
+    require_all_units = (
+        _expect_bool(layers_table["require_all_units"], "[layers].require_all_units")
+        if "require_all_units" in layers_table
+        else False
+    )
+    detect_cycles = (
+        _expect_bool(layers_table["detect_cycles"], "[layers].detect_cycles")
+        if "detect_cycles" in layers_table
+        else True
+    )
 
     order: dict[str, int] = {}
     if "order" in layers_table:
@@ -189,6 +199,8 @@ def _parse_layers(layers_table: dict[str, Any]) -> LayerSpec:
         module_map=module_map,
         package=package,
         allow_same_layer=allow_same_layer,
+        require_all_units=require_all_units,
+        detect_cycles=detect_cycles,
     )
 
 
@@ -363,6 +375,26 @@ def load_structure_spec(root: Path) -> StructureSpec | None:
         if "allow_names" in naming_table
         else frozenset()
     )
+    min_words_file = (
+        _expect_pos_int(naming_table["min_words_file"], "[naming].min_words_file")
+        if "min_words_file" in naming_table
+        else 1
+    )
+    min_words_dir = (
+        _expect_pos_int(naming_table["min_words_dir"], "[naming].min_words_dir")
+        if "min_words_dir" in naming_table
+        else 1
+    )
+    word_count_exempt = (
+        frozenset(
+            name.lower()
+            for name in _expect_str_list(
+                naming_table["word_count_exempt"], "[naming].word_count_exempt"
+            )
+        )
+        if "word_count_exempt" in naming_table
+        else frozenset()
+    )
 
     layers: LayerSpec | None = None
     if "layers" in raw:
@@ -391,12 +423,15 @@ def load_structure_spec(root: Path) -> StructureSpec | None:
         ban_generic_names=ban_generic_names,
         banned_names=banned_names,
         allow_names=allow_names,
+        min_words_file=min_words_file,
+        min_words_dir=min_words_dir,
+        word_count_exempt=word_count_exempt,
         layers=layers,
     )
     return attach_gitignore_exclusions(root, spec)
 
 
-def _is_declared_router(dspec: DirSpec | None) -> bool:
+def is_declared_router(dspec: DirSpec | None) -> bool:
     return dspec is not None and (dspec.role == "router" or not dspec.allow_files)
 
 
@@ -419,7 +454,7 @@ def is_governed_structural_dir(rel: str, spec: StructureSpec, *, root: Path) -> 
         return True
 
     parent_rel = "/".join(parts[:-1])
-    parent_is_router = _is_declared_router(spec.dirs.get(parent_rel))
+    parent_is_router = is_declared_router(spec.dirs.get(parent_rel))
 
     if top in spec.root_purpose_depths:
         configured_depth = spec.root_purpose_depths[top]
@@ -445,86 +480,3 @@ def is_governed_structural_dir(rel: str, spec: StructureSpec, *, root: Path) -> 
         return False
 
     return depth == 2 or parent_is_router
-
-
-def _collect_children_by_parent(spec: StructureSpec) -> tuple[list[str], dict[str, list[str]]]:
-    top_roots: list[str] = []
-    seen_top: set[str] = set()
-    children_by_parent: dict[str, list[str]] = {}
-    seen_nodes: set[str] = set()
-
-    def _register_node(node_path: str) -> None:
-        if node_path in seen_nodes:
-            return
-        seen_nodes.add(node_path)
-        if "/" not in node_path:
-            if node_path not in seen_top:
-                seen_top.add(node_path)
-                top_roots.append(node_path)
-            return
-        parent_path, _ = node_path.rsplit("/", 1)
-        _register_node(parent_path)
-        children_by_parent.setdefault(parent_path, []).append(node_path)
-
-    for root_name in spec.allowed_roots:
-        _register_node(root_name)
-
-    for dir_path in spec.dirs:
-        _register_node(dir_path)
-
-    return top_roots, children_by_parent
-
-
-def format_structure_map(spec: StructureSpec) -> str:
-    """Render `StructureSpec` as a human-readable repository structure map."""
-    lines: list[str] = [
-        "Repository structure map (structure.toml)",
-        (
-            f"Defaults: max_files_per_code_dir={spec.max_files_per_code_dir} "
-            "(code files per implementation dir, excluding __init__.py and tests/docs/data/assets)"
-        ),
-    ]
-
-    if spec.facets:
-        lines.append("Facets:")
-        for facet_name, values in spec.facets.items():
-            lines.append(f"  {facet_name}: {', '.join(values)}")
-
-    top_roots, children_by_parent = _collect_children_by_parent(spec)
-
-    if top_roots:
-        lines.append("")
-
-    def _render_node(node_path: str, depth: int) -> None:
-        indent = "  " * depth
-        leaf = node_path.rsplit("/", 1)[-1]
-        dspec = spec.dirs.get(node_path)
-        child_paths = children_by_parent.get(node_path, [])
-        child_names = {child.rsplit("/", 1)[-1] for child in child_paths}
-
-        tokens: list[str] = [f"{indent}{leaf}/"]
-        if _is_declared_router(dspec):
-            tokens.append("[router]")
-        if dspec is not None and dspec.max_files is not None:
-            tokens.append(f"[max_files={dspec.max_files}]")
-
-        purpose = ""
-        if dspec is not None and dspec.purpose:
-            purpose = dspec.purpose
-        elif depth == 0:
-            purpose = spec.root_purposes.get(node_path, "")
-        if purpose:
-            tokens.append(f"\u2014 {purpose}")
-
-        if dspec is not None and dspec.allowed_subdirs:
-            if not set(dspec.allowed_subdirs).issubset(child_names):
-                tokens.append(f"(allowed: {', '.join(dspec.allowed_subdirs)})")
-
-        lines.append(" ".join(tokens))
-        for child_path in child_paths:
-            _render_node(child_path, depth + 1)
-
-    for root_name in top_roots:
-        _render_node(root_name, 0)
-
-    return "\n".join(lines)
