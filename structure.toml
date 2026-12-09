@@ -1,0 +1,36 @@
+# Declarative structure specification for repo-lint itself.
+# Expanded as src/repo_lint/ and tests/ are implemented.
+
+[roots]
+allowed = ["src", "tests", "docs"]
+ignore = [".git", ".github", ".pytest_cache", ".ruff_cache", ".venv", ".scratch", "dist", "build"]
+
+[roots.purpose]
+src = "Stdlib-only repo-lint Python package, rules, diff ratchet, and starter templates; no tests or ad-hoc scripts."
+tests = "Behavior-first pytest suite exercising CLI, rules, git diff ratchets, and starter init on temporary repos."
+docs = "Agent setup docs and architectural decision records (docs/agents/, docs/adr/); no executable code."
+
+[defaults]
+max_files_per_code_dir = 10
+require_purpose = true
+
+[dirs."docs"]
+purpose = "Project documentation grouped into agent setup and ADRs; no loose files directly here."
+role = "router"
+allow_files = false
+allowed_subdirs = ["agents", "adr"]
+
+[dirs."docs/agents"]
+purpose = "Matt Pocock skill configuration (issue tracker, triage labels, domain doc rules) and orchestrator prompt."
+
+[dirs."docs/adr"]
+purpose = "Architectural decision records created lazily when hard-to-reverse trade-offs arise."
+
+[lint]
+exclude = [".scratch", "dist", "build"]
+ruff_paths = ["src", "tests"]
+ty_paths = ["src"]
+
+[naming]
+code_case = "snake_case"
+ban_generic_names = true

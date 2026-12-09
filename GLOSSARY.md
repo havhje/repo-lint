@@ -1,0 +1,45 @@
+# Glossary
+
+Shared vocabulary for `repo-lint`. Use these exact terms in specs, issues, code, diagnostics, and docs.
+
+## Language
+
+**Structure specification**:
+The declarative `structure.toml` file at a repository's root that defines allowed top-level folders, folder purposes, router boundaries, flatness caps, exclusions, naming rules, and optional import layers.
+_Avoid_: Folder config, layout manifest.
+
+**Allowed root**:
+A top-level directory explicitly listed under `[roots].allowed` in `structure.toml`. Any non-ignored, non-dot top-level directory outside this list is unauthorized.
+_Avoid_: Top folder, root module.
+
+**Router directory**:
+A grouping-only directory (`role = "router"` or `allow_files = false`) whose job is to route files into child subdirectories rather than hold loose implementation files itself.
+_Avoid_: Container folder, namespace dir.
+
+**Anti-flatness cap**:
+The maximum number of direct code files allowed inside an implementation directory before cohesive modules must be grouped into subpackages (default: 10, excluding `__init__.py` and excluded test/doc/data directories).
+_Avoid_: File limit, max modules.
+
+**Junk-drawer name**:
+A vague, non-domain file stem or directory name (such as `utils`, `helpers`, `common`, `misc`, `shared`, `temp`, `v2`, `final`, `backup`) that hides a module's actual responsibility.
+_Avoid_: Bad name, generic file.
+
+**Layer boundary**:
+A declarative import constraint in `[layers]` specifying which sibling packages or subpackages a module is permitted to import, preventing circular or upward dependencies.
+_Avoid_: Import whitelist.
+
+**Diagnostic**:
+A single actionable lint finding containing a stable Rule ID (`RL001`–`RL007`), repository-relative POSIX `path`, 1-based `line`, human explanation of what is wrong, and the exact fix and target file.
+_Avoid_: Warning, lint error object.
+
+**Diff ratchet**:
+Running `repo-lint --diff <git-ref>` against `git merge-base <git-ref> HEAD` (with `--no-renames`) so only newly added or modified files and lines fail, letting legacy repositories adopt checks on day 1 without a big-bang rewrite.
+_Avoid_: Incremental mode, partial lint.
+
+**Starter template**:
+The idempotent set of baseline repository files (`pyproject.toml`, `structure.toml`, `GLOSSARY.md`, `AGENTS.md`, `CLAUDE.md`, `src/<pkg>/`, `tests/`, `.github/workflows/ci.yml`) scaffolded by `repo-lint init` without overwriting existing files.
+_Avoid_: Boilerplate generator, repo cookiecutter.
+
+**Live hook**:
+The cross-harness `repo-lint-hook` adapter (Track C) that runs fast path/file checks on agent file writes across Claude Code, Pi, Codex, and Antigravity so structural or naming mistakes are caught mid-turn.
+_Avoid_: Pre-commit hook (a live hook fires on agent tool calls, not git commits).
