@@ -1,0 +1,6 @@
+from __future__ import annotations
+
+
+def describe_project(name: str = "{{project_name}}") -> str:
+    """Return a concise summary for the initialized project."""
+    return f"{name} (package: {{package_name}})"

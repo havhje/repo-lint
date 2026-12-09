@@ -32,6 +32,15 @@ purpose = "Core repo-lint package: data models, structure spec loader, exclusion
 [dirs."src/repo_lint/rules"]
 purpose = "Individual rule implementations and rule registry for RL001 through RL007."
 
+[dirs."src/repo_lint/templates"]
+purpose = "Router directory for starter template profiles bundled with repo-lint."
+role = "router"
+allow_files = false
+allowed_subdirs = ["python_uv"]
+
+[dirs."src/repo_lint/templates/python_uv"]
+purpose = "Starter template files for the python-uv repository profile."
+
 [lint]
 exclude = [".scratch", "dist", "build"]
 ruff_paths = ["src", "tests"]

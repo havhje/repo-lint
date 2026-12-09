@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - name: Sync environment
+        run: uv sync --group dev
+      - name: Ruff lint
+        run: uv run ruff check .
+      - name: Run tests
+        run: uv run pytest -q
+      - name: Repo lint diff ratchet (PR)
+        if: github.event_name == 'pull_request'
+        run: >-
+          uvx --from "git+https://github.com/havhje/repo-lint@v0.1.0"
+          repo-lint --diff "origin/${{ github.base_ref }}" --check-ruff-diff --check-ty-diff
+      - name: Repo lint full report (main)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: >-
+          uvx --from "git+https://github.com/havhje/repo-lint@v0.1.0"
+          repo-lint --all --report-only

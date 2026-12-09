@@ -1,0 +1,22 @@
+# Project instructions
+
+`{{project_name}}` uses `repo-lint` to enforce clean repository layout, naming, and CI hygiene.
+
+## Engineering rules
+
+| Rule | Enforcer |
+|---|---|
+| `RL001`: Allowed roots, router boundaries, 1-line folder `purpose`, and anti-flatness cap (`<= 10` files) | `repo-lint --all` (`RL001`) |
+| `RL002`: No loose `.py`/`.db` files at repo root; clean package layout | `repo-lint --all` (`RL002`) |
+| `RL003`: `CLAUDE.md` stays a symlink to `AGENTS.md` (or contains `@AGENTS.md`) | `repo-lint --all` (`RL003`) |
+| `RL004`: No decorative `# ----` banners, bare `# noqa`, or untracked `# HACK`/`# FIXME`/`# TEMPORARY` | `repo-lint --all` (`RL004`) |
+| `RL005`: Respect declarative import layer boundaries when `[layers]` is configured | `repo-lint --all` (`RL005`) |
+| `RL006`: No runtime `sys.path` mutation inside source packages | `repo-lint --all` (`RL006`) |
+| `RL007`: Descriptive `snake_case` names only; no junk-drawer names (`utils`, `helpers`, `common`, `misc`, `v2`) | `repo-lint --all` (`RL007`) |
+| Formatting, lint, static types, and behavior-focused tests | `uv run ruff check .`, `uv run ty check src`, `uv run pytest` |
+
+## Workflow
+
+- Run `repo-lint --map` (or inspect `structure.toml`) before creating new directories or modules.
+- Prefer descriptive domain or verb-noun `snake_case` module names.
+- Verify changes with `uv run ruff check .`, `uv run ty check src`, `uv run pytest`, and `repo-lint --all` before opening a PR.

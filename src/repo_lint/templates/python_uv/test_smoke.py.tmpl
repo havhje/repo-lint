@@ -1,0 +1,9 @@
+from __future__ import annotations
+
+from {{package_name}} import describe_project
+
+
+def test_describe_project_returns_expected_summary() -> None:
+    summary = describe_project()
+    assert "{{project_name}}" in summary
+    assert "{{package_name}}" in summary

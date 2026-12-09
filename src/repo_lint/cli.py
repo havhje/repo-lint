@@ -5,6 +5,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from repo_lint.initializer import format_init_result, init_repository
 from repo_lint.models import ConfigError, RepoLintError
 from repo_lint.runner import format_human, format_json, parse_rules_arg, run_lint
 from repo_lint.structure_spec import format_structure_map, load_structure_spec
@@ -108,11 +109,15 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         if args.command == "init":
-            target_root = (args.init_root or args.root or Path.cwd()).resolve()
-            raise RepoLintError(
-                f"`repo-lint init` for {target_root} is not yet implemented "
-                "(scheduled for Ticket #8)."
+            target_root = args.init_root or args.root or Path.cwd()
+            init_result = init_repository(
+                target_root,
+                package_name=args.package_name,
+                profile=args.profile,
+                dry_run=args.dry_run,
             )
+            print(format_init_result(init_result))
+            return 0
 
         target_root = (args.root or Path.cwd()).resolve()
 

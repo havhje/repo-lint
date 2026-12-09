@@ -1,0 +1,25 @@
+# Declarative structure specification for {{project_name}}.
+
+[roots]
+allowed = ["src", "tests"]
+ignore = [".git", ".github", ".pytest_cache", ".ruff_cache", ".venv", ".scratch", "dist", "build"]
+
+[roots.purpose]
+src = "Core {{package_name}} Python package modules."
+tests = "Automated pytest suite for {{package_name}}."
+
+[defaults]
+max_files_per_code_dir = 10
+require_purpose = true
+
+[dirs."src/{{package_name}}"]
+purpose = "Primary implementation modules for {{package_name}}."
+
+[lint]
+exclude = [".scratch", "dist", "build"]
+ruff_paths = ["src", "tests"]
+ty_paths = ["src"]
+
+[naming]
+code_case = "snake_case"
+ban_generic_names = true
