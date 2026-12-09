@@ -1,20 +1,236 @@
 # repo-lint
 
-A zero-dependency (Python 3.11+ stdlib) repository structure linter, PR diff ratchet, and starter template generator designed for human developers and coding agents.
+A zero-dependency (Python 3.11+ standard library only) repository structure linter, PR diff ratchet, and starter template generator for human developers and coding agents.
 
-## Why it exists
+## What it does
 
-Coding agents and fast-growing Python repositories tend to drift into flat directories, vague junk-drawer modules (`utils.py`, `helpers/`), stray root scripts, and divergent `AGENTS.md` / `CLAUDE.md` files.
+Fast-growing Python repositories tend to drift toward flat directories, vague **junk-drawer names** (`utils.py`, `helpers/`, `common/`), stray root scripts, circular imports across modules, and divergent `AGENTS.md` / `CLAUDE.md` files.
 
-`repo-lint` replaces prose reminders with a declarative `structure.toml` map, deterministic naming and hygiene checks, a git merge-base `--diff` ratchet (including Ruff and `ty` diff checks) for safe adoption on legacy repos, and a `repo-lint init` starter scaffold for new ones.
+`repo-lint` turns repository conventions into deterministic checks:
 
-## Status
+- **Structure specification (`structure.toml`)**: Declares every **allowed root**, folder purpose, **router directory** boundary, **anti-flatness cap**, naming convention, and optional **layer boundary**.
+- **Actionable diagnostics (`RL001`–`RL007`)**: Every **diagnostic** reports a stable rule ID, repository-relative `path:line`, clear explanation, and exact remediation target.
+- **Diff ratchet (`--diff`)**: Evaluates changes against `git merge-base <git-ref> HEAD` (with `--no-renames`) so legacy repositories can enforce rules on newly added or modified files and lines from day one, alongside optional Ruff and `ty` diff checks.
+- **Starter template (`repo-lint init`)**: Idempotently scaffolds a compliant baseline repository (`pyproject.toml`, `structure.toml`, `GLOSSARY.md`, `AGENTS.md`, `CLAUDE.md` symlink, `src/<pkg>/`, `tests/`, `.github/workflows/ci.yml`) without overwriting existing files.
 
-Bootstrap complete. The long-term specification and vertical-slice implementation tickets live in [GitHub Issues](https://github.com/havhje/repo-lint/issues).
+## Installation
 
-## Quick map
+Requires Python 3.11 or newer. `repo-lint` has zero runtime dependencies outside the Python standard library.
 
-- `AGENTS.md` (symlinked as `CLAUDE.md`) — agent operating rules and skill setup
-- `GLOSSARY.md` — shared domain vocabulary for rules, specs, and code
-- `structure.toml` — declarative folder map for this repository
-- `docs/agents/` — issue tracker, triage labels, domain doc rules, and orchestrator prompt
+Install globally with [`uv`](https://docs.astral.sh/uv/):
+
+```bash
+uv tool install "git+https://github.com/havhje/repo-lint@v0.1.0"
+```
+
+Or run on demand without installing via `uvx`:
+
+```bash
+uvx --from "git+https://github.com/havhje/repo-lint@v0.1.0" repo-lint --all
+```
+
+## CLI reference
+
+By default, `repo-lint` targets the current working directory (`--root` overrides it).
+
+### Modes & lint flags
+
+| Command / Flag | Description |
+|---|---|
+| `repo-lint` / `repo-lint --all` | Run all selected rules across the repository (default mode). |
+| `repo-lint --diff GIT_REF` | Run the **diff ratchet** against `git merge-base <GIT_REF> HEAD` so only touched/added code fails. |
+| `repo-lint --map` | Print the human-readable repository tree and folder purposes from `structure.toml`. |
+| `--check-ruff-diff` | Run `ruff check` on diff-scoped Python files and report findings on changed/untracked lines (requires `--diff`). Respects `pyproject.toml` ignores and `[lint].ruff_extend_select`. |
+| `--check-ty-diff` | Run `ty check` on diff-scoped Python files and report `error` findings on changed/untracked lines (requires `--diff`). |
+| `--report-only` | Print findings as usual, but exit `0` instead of `1` when findings exist (still exits `2` on config/CLI/tool errors). |
+| `--rules LIST` | Comma-separated subset of rules to run (e.g. `--rules RL001,RL004`). |
+| `--json` | Emit structured JSON output (`mode`, `root`, `rules`, `total`, `counts`, `diagnostics`, plus optional `ruff_diff` / `ty_diff`). |
+| `--root PATH` | Target repository root (defaults to the current working directory). |
+
+### Subcommand `init`
+
+```bash
+repo-lint init [--root PATH] [--package-name NAME] [--dry-run] [--profile python-uv]
+```
+
+| Flag | Description |
+|---|---|
+| `--root PATH` | Target directory to initialize (created if needed; defaults to current working directory). |
+| `--package-name NAME` | Python package name under `src/` (`snake_case`, valid Python identifier, non-keyword, non-junk-drawer). Inferred from `root.name` when omitted. |
+| `--dry-run` | Print planned `CREATE` and `SKIP` actions without writing files or symlinks. |
+| `--profile PROFILE` | **Starter template** profile (default and Phase 0 supported value: `python-uv`). |
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | Clean run (`0` findings), `--map` success, `init` success, or `--report-only` with findings. |
+| `1` | One or more diagnostics or `--check-ruff-diff` / `--check-ty-diff` findings (without `--report-only`). |
+| `2` | Operational error printed to `stderr` (`Error: ...`): invalid CLI options, nonexistent `--root`, unknown `--rules`, missing `structure.toml` for `--map`, invalid `structure.toml` TOML/schema/regex, `--check-ruff-diff`/`--check-ty-diff` without `--diff`, unresolvable git ref, `git`/`ruff`/`ty` execution failure, or invalid `init` arguments. |
+
+## Rule catalog (`RL001`–`RL007`)
+
+| Rule | Title | What it checks |
+|---|---|---|
+| `RL001` | Structure specification, router boundaries, and anti-flatness cap | Flags unauthorized top-level directories outside `[roots].allowed`, loose files or unauthorized subdirectories inside **router directories**, missing 1-line `purpose` on governed directories, and implementation directories exceeding the **anti-flatness cap** (`max_files_per_code_dir`, default `10`). Silent no-op when `structure.toml` is absent. |
+| `RL002` | Root and package layout hygiene | Flags loose `.py` or `.db` files at repository root (unless listed in `[layout].allow_root_files`) and verifies declared `[layout].package_roots` contain `pyproject.toml`, `src/`, `tests/`, and no loose `.py` files directly inside the package root. |
+| `RL003` | `AGENTS.md` and `CLAUDE.md` parity | Ensures every `CLAUDE.md` has a sibling `AGENTS.md` and is either a valid symlink to `AGENTS.md` or a regular file containing `@AGENTS.md`. |
+| `RL004` | Python comment hygiene | Tokenizes Python comments (`tokenize.COMMENT`, ignoring strings/docstrings) and flags decorative `# ----`/`# ====`/`# ####` banners, bare `# noqa` without explicit rule codes, and untracked `# HACK`/`# FIXME`/`# TEMPORARY` comments lacking `#<num>` or a URL. |
+| `RL005` | Declarative layer boundaries | Opt-in via `[layers]`. Checks AST `import` / `from ... import` statements (including relative imports) between workspace packages (`packages/*/src`) or single-package subpackages (`src/<pkg>/<unit>`), rejecting forbidden upward or cross-layer imports. Silent no-op when `[layers]` is absent. |
+| `RL006` | No runtime `sys.path` mutation | Parses AST across source roots and forbids mutating calls (`append`, `insert`, `extend`, `remove`, `pop`, `clear`, `reverse`, `sort`) or assignments/deletions targeting `sys.path` (including `import sys as ...` and `from sys import path as ...`). |
+| `RL007` | Deterministic naming guardrails | Bans **junk-drawer names** (`utils`, `helpers`, `common`, `misc`, `shared`, `stuff`, `temp`, `tmp`, `old`, `new`, `v2`, `v3`, `final`, `backup`, `copy`) in code roots, enforces `[naming].code_case` (`snake_case` by default), optional `[naming].docs_case` under `docs/` and `skills/`, and per-directory `file_pattern` / `subdir_pattern` regexes. |
+
+## `structure.toml` reference
+
+All tables in `structure.toml` are optional. When `structure.toml` is absent, `RL001` and `RL005` are no-ops while `RL002`, `RL003`, `RL004`, `RL006`, and `RL007` run with safe defaults. Invalid TOML, wrong types, limits `< 1`, invalid naming cases, or invalid regexes exit `2`.
+
+Built-in exclusions always skip dot-files/dot-directories (`.git`, `.github`, `.venv`, `.scratch`, etc.) and common build/cache directories (`__pycache__`, `.pytest_cache`, `.ruff_cache`, `.mypy_cache`, `node_modules`, `dist`, `build`).
+
+```toml
+# Allowed top-level directories and ignored roots
+[roots]
+allowed = ["src", "tests", "docs"]
+ignore = [".git", ".github", ".venv", ".pytest_cache", ".ruff_cache", "dist", "build"]
+
+[roots.purpose]
+src = "Core application package modules."
+tests = "Automated pytest test suite."
+docs = "Project documentation and ADRs."
+
+# Optional per-root governed directory depth override (integer >= 1)
+[roots.purpose_depth]
+docs = 2
+
+# Optional metadata facets displayed by `repo-lint --map`
+[facets]
+layers = ["domain", "app", "infra"]
+
+# Repository-wide structural defaults
+[defaults]
+max_files_per_code_dir = 10
+require_purpose = true
+code_extensions = [".py", ".lua", ".ts", ".js", ".typ", ".sh"]
+
+# Per-directory declarations (relative POSIX paths)
+[dirs."docs"]
+purpose = "Documentation router; keep guides inside topic subdirectories."
+role = "router"                # sets allow_files = false unless overridden
+allow_files = false            # only README.md, AGENTS.md, CLAUDE.md, __init__.py allowed
+allowed_subdirs = ["adr", "guides"]
+
+[dirs."src/my_pkg/adapters"]
+purpose = "External protocol adapters."
+max_files = 6                  # overrides [defaults].max_files_per_code_dir
+file_pattern = "^[a-z][a-z0-9_]*_adapter\\.py$"
+subdir_pattern = "^[a-z][a-z0-9_]*$"
+
+# Root and multi-package layout hygiene (RL002)
+[layout]
+allow_root_files = ["manage.py"]
+package_roots = ["packages/*"]
+
+# Exclusions and scoped tool paths
+[lint]
+exclude = [".scratch", "dist", "build", "docs/archive"]
+source_paths = ["src", "packages/*/src"]   # used by RL006, RL007
+ruff_paths = ["src", "tests"]              # used by --check-ruff-diff
+ruff_extend_select = ["I", "UP"]           # layered via --extend-select
+ty_paths = ["src"]                         # used by --check-ty-diff
+
+# Naming rules (RL007)
+[naming]
+code_case = "snake_case"       # "snake_case" | "kebab-case" | "none" | "any"
+docs_case = "kebab-case"       # optional: "kebab-case" | "snake_case" | "none" | "any"
+ban_generic_names = true
+# banned_names = ["utils", "helpers"]      # optional full override of default banned set
+allow_names = ["common"]                   # subtracted from banned_names
+
+# Opt-in import layer boundaries (RL005)
+[layers]
+package = "my_pkg"             # optional for single-package mode under src/<package>/
+allow_same_layer = false       # applies to [layers.order] checks
+
+[layers.order]
+models = 0
+services = 1
+cli = 2
+
+[layers.allow]
+# Optional explicit per-unit allowlist (overrides [layers.order] for that unit)
+cli = ["services", "models"]
+
+[layers.module_map]
+# Optional mapping from imported top-level module name to layer unit
+external_models = "models"
+```
+
+## `repo-lint init` workflow
+
+Use `repo-lint init` to bootstrap a new Python project or add missing baseline files to an existing repository:
+
+```bash
+mkdir my-service && cd my-service
+repo-lint init --dry-run
+repo-lint init
+```
+
+1. **Package naming**: If `--package-name` is omitted, `repo-lint init` infers a `snake_case` package name from the target directory name (for example, `my-service` -> `my_service`) and validates it against Python identifier, keyword, and `RL007` junk-drawer rules.
+2. **Idempotent creation**: Existing files and symlinks are always reported as `SKIP` and left untouched.
+3. **Scaffolded starter template (`python-uv`)**:
+   - `pyproject.toml` (Python `>=3.11`, `uv_build`, `dependencies = []`, dev group with `pytest`, `ruff`, `ty==1.3.0`)
+   - `structure.toml`
+   - `GLOSSARY.md`
+   - `AGENTS.md` and `CLAUDE.md` (symlinked to `AGENTS.md`)
+   - `src/<package_name>/__init__.py` and `src/<package_name>/core.py`
+   - `tests/test_smoke.py`
+   - `.github/workflows/ci.yml`
+4. **Verify immediately**:
+   ```bash
+   uv sync --group dev
+   uv run pytest -q
+   repo-lint --all
+   repo-lint --map
+   ```
+
+## CI workflow snippet
+
+Pin `repo-lint` in GitHub Actions via `uvx` without any repository secrets or cross-organization dependencies:
+
+```yaml
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - name: Sync environment
+        run: uv sync --group dev
+      - name: Ruff lint
+        run: uv run ruff check .
+      - name: Run tests
+        run: uv run pytest -q
+      - name: Repo lint diff ratchet (PR)
+        if: github.event_name == 'pull_request'
+        run: >-
+          uvx --from "git+https://github.com/havhje/repo-lint@v0.1.0"
+          repo-lint --diff "origin/${{ github.base_ref }}" --check-ruff-diff --check-ty-diff
+      - name: Repo lint full report (main)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: >-
+          uvx --from "git+https://github.com/havhje/repo-lint@v0.1.0"
+          repo-lint --all --report-only
+```
