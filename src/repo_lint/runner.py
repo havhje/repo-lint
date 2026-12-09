@@ -4,11 +4,18 @@ import json
 from collections.abc import Sequence
 from pathlib import Path
 
+from repo_lint.diff_ratchet import (
+    compute_diff_scope,
+    filter_diagnostics_for_diff,
+    run_ruff_diff,
+    run_ty_diff,
+)
 from repo_lint.models import (
     ConfigError,
     Diagnostic,
     LintResult,
     StructureSpec,
+    ToolDiffResult,
     ToolExecutionError,
 )
 from repo_lint.rules import ALL_RULES, RULE_CHECKS, RULE_TITLES
@@ -110,13 +117,23 @@ def run_lint(
     if (check_ruff_diff or check_ty_diff) and diff_ref is None:
         raise ConfigError("--check-ruff-diff and --check-ty-diff require --diff GIT_REF.")
 
-    if diff_ref is not None:
-        raise ToolExecutionError(
-            "Git diff ratchet is not yet implemented (scheduled for Ticket #7)."
-        )
-
     spec = load_structure_spec(resolved_root)
     diagnostics = run_rules(resolved_root, selected_rules, spec=spec)
+
+    ruff_diff: ToolDiffResult | None = None
+    ty_diff: ToolDiffResult | None = None
+    if diff_ref is not None:
+        scope = compute_diff_scope(resolved_root, diff_ref)
+        diagnostics = filter_diagnostics_for_diff(diagnostics, scope, resolved_root, spec)
+        if check_ruff_diff:
+            ruff_diff = run_ruff_diff(resolved_root, scope, spec)
+            if ruff_diff.exit_code == 2:
+                raise ToolExecutionError(ruff_diff.output or "ruff diff check failed.")
+        if check_ty_diff:
+            ty_diff = run_ty_diff(resolved_root, scope, spec)
+            if ty_diff.exit_code == 2:
+                raise ToolExecutionError(ty_diff.output or "ty diff check failed.")
+
     counts = {
         rule_id: sum(1 for diag in diagnostics if diag.rule == rule_id)
         for rule_id in selected_rules
@@ -129,6 +146,8 @@ def run_lint(
         rules=tuple(selected_rules),
         diagnostics=tuple(diagnostics),
         counts=counts,
+        ruff_diff=ruff_diff,
+        ty_diff=ty_diff,
     )
 
 
