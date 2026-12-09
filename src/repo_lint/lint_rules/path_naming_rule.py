@@ -4,7 +4,11 @@ import re
 from pathlib import Path
 
 from repo_lint.data_models import DEFAULT_BANNED_NAMES, Diagnostic, StructureSpec
-from repo_lint.repo_config.path_exclusions import SKIP_DIRS, is_excluded, normalize_rel_path
+from repo_lint.repo_config.path_exclusions import (
+    is_excluded,
+    is_skipped_dir_name,
+    normalize_rel_path,
+)
 
 CODE_CASE_PATTERNS: dict[str, re.Pattern[str]] = {
     "snake_case": re.compile(r"^[a-z][a-z0-9_]*$"),
@@ -26,6 +30,15 @@ DOCS_EXEMPT_STEMS: frozenset[str] = frozenset({
     "GLOSSARY",
     "SKILL",
 })
+
+
+def _is_dot_name(name: str) -> bool:
+    """A dot-folder that was walked into is opted in via `[lint].include_dot_dirs`.
+
+    Its name is fixed by the program that reads it (`.config`, `.local`), so naming rules
+    check what is inside it, not the folder name itself.
+    """
+    return name.startswith(".")
 
 
 def _is_dunder_stem(stem: str) -> bool:
@@ -95,7 +108,7 @@ def _resolve_code_roots(root: Path, spec: StructureSpec) -> list[tuple[Path, str
         for pkg_dir in package_entries:
             if not pkg_dir.is_dir():
                 continue
-            if pkg_dir.name.startswith(".") or pkg_dir.name in SKIP_DIRS:
+            if is_skipped_dir_name(pkg_dir.name, spec):
                 continue
             if is_excluded(f"packages/{pkg_dir.name}", spec):
                 continue
@@ -128,13 +141,12 @@ def _check_code_roots(root: Path, spec: StructureSpec) -> list[Diagnostic]:
             child_rel = f"{rel_dir}/{entry.name}"
             if entry.is_dir():
                 if (
-                    entry.name.startswith(".")
-                    or entry.name in SKIP_DIRS
+                    is_skipped_dir_name(entry.name, spec)
                     or entry.name in EXEMPT_CODE_SUBDIRS
                     or is_excluded(child_rel, spec)
                 ):
                     continue
-                if child_rel not in visited_dirs:
+                if child_rel not in visited_dirs and not _is_dot_name(entry.name):
                     visited_dirs.add(child_rel)
                     if entry.name.lower() in active_banned:
                         diagnostics.append(
@@ -263,11 +275,11 @@ def _check_docs_case(root: Path, spec: StructureSpec) -> list[Diagnostic]:
         for entry in entries:
             child_rel = f"{rel_dir}/{entry.name}"
             if entry.is_dir():
-                if entry.name.startswith(".") or entry.name in SKIP_DIRS:
+                if is_skipped_dir_name(entry.name, spec):
                     continue
                 if is_excluded(child_rel, spec):
                     continue
-                if docs_case_re.fullmatch(entry.name) is None:
+                if not _is_dot_name(entry.name) and docs_case_re.fullmatch(entry.name) is None:
                     diagnostics.append(
                         Diagnostic(
                             rule="RL007",
@@ -339,11 +351,15 @@ def _check_dir_patterns(root: Path, spec: StructureSpec) -> list[Diagnostic]:
         for entry in entries:
             child_rel = f"{rel}/{entry.name}"
             if entry.is_dir():
-                if entry.name.startswith(".") or entry.name in SKIP_DIRS:
+                if is_skipped_dir_name(entry.name, spec):
                     continue
                 if is_excluded(child_rel, spec):
                     continue
-                if subdir_re is not None and subdir_re.fullmatch(entry.name) is None:
+                if (
+                    subdir_re is not None
+                    and not _is_dot_name(entry.name)
+                    and subdir_re.fullmatch(entry.name) is None
+                ):
                     diagnostics.append(
                         Diagnostic(
                             rule="RL007",

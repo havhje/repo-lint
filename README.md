@@ -85,7 +85,7 @@ repo-lint init [--root PATH] [--package-name NAME] [--dry-run] [--profile python
 
 All tables in `structure.toml` are optional. When `structure.toml` is absent, `RL001` is a no-op and `RL005` only reports import loops, while `RL002`, `RL003`, `RL004`, `RL006`, and `RL007` run with safe defaults. Invalid TOML, wrong types, limits `< 1`, invalid naming cases, or invalid regexes exit `2`.
 
-Built-in exclusions always skip dot-files/dot-directories (`.git`, `.github`, `.venv`, `.scratch`, etc.), common build/cache directories (`__pycache__`, `.pytest_cache`, `.ruff_cache`, `.mypy_cache`, `node_modules`, `dist`, `build`), and Git-ignored paths inside Git repositories (disable via `[lint].respect_gitignore = false`).
+Built-in exclusions always skip dot-files/dot-directories (`.git`, `.github`, `.venv`, `.scratch`, etc.), common build/cache directories (`__pycache__`, `.pytest_cache`, `.ruff_cache`, `.mypy_cache`, `node_modules`, `dist`, `build`), and Git-ignored paths inside Git repositories (disable via `[lint].respect_gitignore = false`). To lint chosen dot-directories, list them in `[lint].include_dot_dirs` (see [Linting dot-folders](#linting-dot-folders)).
 
 ```toml
 # Allowed top-level directories and ignored roots
@@ -134,6 +134,7 @@ package_roots = ["packages/*"]
 [lint]
 exclude = [".scratch", "dist", "build", "docs/archive"]
 respect_gitignore = true                   # skip untracked .gitignore paths automatically
+include_dot_dirs = [".config"]             # dot-folder names (globs ok) that rules may enter
 source_paths = ["src", "packages/*/src"]   # used by RL006, RL007
 ruff_paths = ["src", "tests"]              # used by --check-ruff-diff
 ruff_extend_select = ["I", "UP"]           # layered via --extend-select
@@ -170,6 +171,38 @@ cli = ["services", "models"]
 # Optional mapping from imported top-level module name to layer unit
 external_models = "models"
 ```
+
+### Linting dot-folders
+
+By default every rule skips folders whose name starts with `.`. Some repos keep real code in dot-folders, for example a [GNU stow](https://www.gnu.org/software/stow/) dotfiles repo where each package mirrors a home directory:
+
+```text
+dotfiles/
+  editor/.config/editor/init.lua
+  shell/.local/bin/backup_home.sh
+```
+
+Opt those folders in with `[lint].include_dot_dirs`. Entries are folder names, not paths, and may be `fnmatch` globs (`".conf*"`):
+
+```toml
+[roots]
+allowed = ["dotfiles"]
+
+[roots.purpose]
+dotfiles = "GNU stow packages, one folder per program."
+
+[lint]
+include_dot_dirs = [".config", ".local"]
+
+[dirs."dotfiles/editor/.config/editor"]
+purpose = "Editor configuration in Lua."
+max_files = 15
+```
+
+- Included folders are linted like any other folder, everywhere in the repo: purposes, caps, `file_pattern`/`subdir_pattern`, `--diff`, the ruff/ty diff checks, and `repo-lint-hook`. Naming rules check what is inside them, not the dot-folder name itself.
+- Dot-files (such as `.env` or `.bashrc`) are still skipped.
+- `.git`, `.venv`, and the other built-in skip folders are never entered, even if listed. `[roots].ignore`, `[lint].exclude`, and `.gitignore` still apply.
+- Every entry must start with `.` and be a single folder name; anything else exits `2`.
 
 ## `repo-lint init` workflow
 

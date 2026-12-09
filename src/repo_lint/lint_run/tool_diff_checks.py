@@ -66,7 +66,7 @@ def _select_tool_targets(
     targets: list[str] = []
     for raw_rel in sorted(scope.active_files):
         rel = normalize_rel_path(raw_rel)
-        if not rel or Path(rel).suffix.lower() != ".py":
+        if not rel or Path(rel).suffix.lower() != ".py" or Path(rel).name.startswith("."):
             continue
         if is_excluded(rel, spec):
             continue

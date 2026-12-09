@@ -346,3 +346,25 @@ def test_module_entrypoint_reads_stdin_and_emits_json(tmp_path: Path) -> None:
     assert proc.returncode == 0
     assert proc.stderr == ""
     assert json.loads(proc.stdout)["decision"] == "block"
+
+
+def test_hook_reports_new_findings_only_under_included_dot_folders(tmp_path: Path) -> None:
+    repo = _make_repo(
+        tmp_path,
+        {
+            "structure.toml": STRUCTURE_TOML.replace(
+                "[lint]\n", '[lint]\ninclude_dot_dirs = [".config"]\n'
+            ),
+            "src/pkg/__init__.py": "",
+            "src/pkg/core.py": "VALUE = 1\n",
+        },
+    )
+    _write(repo, "src/pkg/.config/settings_module.py", "# ----------\nx = 1\n")
+    _write(repo, "src/pkg/.local/settings_module.py", "# ----------\nx = 1\n")
+
+    code, output = _run(["claude", *LINT_ONLY], _stop_payload("claude", repo))
+
+    assert code == 0
+    reason = json.loads(output)["reason"]
+    assert "src/pkg/.config/settings_module.py" in reason
+    assert ".local" not in reason

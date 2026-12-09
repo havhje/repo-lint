@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from repo_lint.data_models import Diagnostic, StructureSpec
-from repo_lint.repo_config.path_exclusions import SKIP_DIRS, is_excluded
+from repo_lint.repo_config.path_exclusions import is_excluded, is_skipped_dir_name
 from repo_lint.repo_config.structure_spec import is_governed_structural_dir
 
 ROUTER_ALLOWED_FILES: frozenset[str] = frozenset({
@@ -52,7 +52,7 @@ def check_rl001(root: Path, spec: StructureSpec | None) -> list[Diagnostic]:
     for entry in top_entries:
         if not entry.is_dir():
             continue
-        if entry.name.startswith(".") or entry.name in SKIP_DIRS:
+        if is_skipped_dir_name(entry.name, spec):
             continue
         if is_excluded(entry.name, spec):
             continue
@@ -88,7 +88,7 @@ def check_rl001(root: Path, spec: StructureSpec | None) -> list[Diagnostic]:
         for entry in router_entries:
             child_rel = f"{rel}/{entry.name}"
             if entry.is_dir():
-                if entry.name.startswith(".") or entry.name in SKIP_DIRS:
+                if is_skipped_dir_name(entry.name, spec):
                     continue
                 if is_excluded(child_rel, spec):
                     continue
@@ -206,7 +206,7 @@ def check_rl001(root: Path, spec: StructureSpec | None) -> list[Diagnostic]:
         for entry in entries:
             if not entry.is_dir():
                 continue
-            if entry.name.startswith(".") or entry.name in SKIP_DIRS:
+            if is_skipped_dir_name(entry.name, spec):
                 continue
             child_rel = f"{rel}/{entry.name}"
             if is_excluded(child_rel, spec):

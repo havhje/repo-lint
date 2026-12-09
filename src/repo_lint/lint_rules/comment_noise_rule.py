@@ -6,7 +6,11 @@ import tokenize
 from pathlib import Path
 
 from repo_lint.data_models import Diagnostic, StructureSpec
-from repo_lint.repo_config.path_exclusions import SKIP_DIRS, is_excluded, normalize_rel_path
+from repo_lint.repo_config.path_exclusions import (
+    is_excluded,
+    is_skipped_dir_name,
+    normalize_rel_path,
+)
 
 _BANNER_RE = re.compile(r"^#\s*([-=#])\1{3,}")
 _NOQA_RE = re.compile(r"(?:^#\s*(?:ruff:\s*)?|\s#\s*)noqa\b(.*)$", re.IGNORECASE)
@@ -25,7 +29,7 @@ def _iter_python_files(root: Path, spec: StructureSpec) -> list[tuple[Path, str]
 
         kept_dirs: list[str] = []
         for dirname in sorted(dirnames):
-            if dirname.startswith(".") or dirname in SKIP_DIRS:
+            if is_skipped_dir_name(dirname, spec):
                 continue
             child_rel = dirname if not rel_dir else f"{rel_dir}/{dirname}"
             if is_excluded(child_rel, spec):

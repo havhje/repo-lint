@@ -4,7 +4,11 @@ import os
 from pathlib import Path
 
 from repo_lint.data_models import Diagnostic, StructureSpec
-from repo_lint.repo_config.path_exclusions import SKIP_DIRS, is_excluded, normalize_rel_path
+from repo_lint.repo_config.path_exclusions import (
+    is_excluded,
+    is_skipped_dir_name,
+    normalize_rel_path,
+)
 
 
 def _check_claude_entry(
@@ -143,7 +147,7 @@ def check_rl003(root: Path, spec: StructureSpec | None) -> list[Diagnostic]:
 
         kept_dirs: list[str] = []
         for dirname in sorted(dirnames):
-            if dirname == "CLAUDE.md" or dirname.startswith(".") or dirname in SKIP_DIRS:
+            if dirname == "CLAUDE.md" or is_skipped_dir_name(dirname, active_spec):
                 continue
             child_rel = f"{rel_dir}/{dirname}" if rel_dir else dirname
             if is_excluded(child_rel, active_spec):

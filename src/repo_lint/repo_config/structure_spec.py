@@ -78,6 +78,27 @@ def _strip_dir_name(raw_name: str, context: str) -> str:
     return cleaned
 
 
+def _parse_include_dot_dirs(value: Any) -> tuple[str, ...]:
+    context = "[lint].include_dot_dirs"
+    names: list[str] = []
+    for idx, raw_name in enumerate(_expect_str_list(value, context)):
+        name = raw_name.strip()
+        if not name:
+            raise ConfigError(f"{context}[{idx}] in structure.toml must not be empty.")
+        if not name.startswith(".") or name in {".", ".."}:
+            raise ConfigError(
+                f"{context}[{idx}] = '{raw_name}' in structure.toml must be a dot-folder name "
+                "such as '.config' (it must start with '.')."
+            )
+        if "/" in name or "\\" in name:
+            raise ConfigError(
+                f"{context}[{idx}] = '{raw_name}' in structure.toml must be a single folder "
+                "name such as '.config', not a path."
+            )
+        names.append(name)
+    return tuple(names)
+
+
 def _parse_dirs(dirs_table: dict[str, Any]) -> dict[str, DirSpec]:
     dirs: dict[str, DirSpec] = {}
     for raw_key, raw_entry in dirs_table.items():
@@ -312,6 +333,11 @@ def load_structure_spec(root: Path) -> StructureSpec | None:
         if "respect_gitignore" in lint_table
         else True
     )
+    include_dot_dirs = (
+        _parse_include_dot_dirs(lint_table["include_dot_dirs"])
+        if "include_dot_dirs" in lint_table
+        else ()
+    )
     source_paths = (
         tuple(_expect_str_list(lint_table["source_paths"], "[lint].source_paths"))
         if "source_paths" in lint_table
@@ -414,6 +440,7 @@ def load_structure_spec(root: Path) -> StructureSpec | None:
         package_roots=package_roots,
         exclude=exclude,
         respect_gitignore=respect_gitignore,
+        include_dot_dirs=include_dot_dirs,
         source_paths=source_paths,
         ruff_paths=ruff_paths,
         ruff_extend_select=ruff_extend_select,

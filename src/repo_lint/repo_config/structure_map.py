@@ -69,6 +69,9 @@ def format_structure_map(spec: StructureSpec) -> str:
         ),
     ]
 
+    if spec.include_dot_dirs:
+        lines.append(f"Included dot-folders: {', '.join(spec.include_dot_dirs)}")
+
     if spec.facets:
         lines.append("Facets:")
         for facet_name, values in spec.facets.items():

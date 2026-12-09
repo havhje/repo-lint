@@ -5,7 +5,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from repo_lint.data_models import Diagnostic, LayerSpec, StructureSpec
-from repo_lint.repo_config.path_exclusions import SKIP_DIRS, is_excluded, normalize_rel_path
+from repo_lint.repo_config.path_exclusions import (
+    is_excluded,
+    is_skipped_dir_name,
+    normalize_rel_path,
+)
 
 
 @dataclass(frozen=True)
@@ -27,7 +31,7 @@ def _walk_python_files(base_dir: Path, root: Path, spec: StructureSpec) -> list[
         for entry in entries:
             rel = normalize_rel_path(entry, root=root)
             if entry.is_dir():
-                if entry.name.startswith(".") or entry.name in SKIP_DIRS:
+                if is_skipped_dir_name(entry.name, spec):
                     continue
                 if is_excluded(rel, spec):
                     continue
@@ -57,7 +61,7 @@ def _discover_workspace_packages(root: Path, spec: StructureSpec) -> list[tuple[
     for pkg_dir in entries:
         if not pkg_dir.is_dir():
             continue
-        if pkg_dir.name.startswith(".") or pkg_dir.name in SKIP_DIRS:
+        if is_skipped_dir_name(pkg_dir.name, spec):
             continue
         if is_excluded(f"packages/{pkg_dir.name}", spec):
             continue
@@ -88,8 +92,7 @@ def _resolve_single_package(
             for entry in sorted(src_root.iterdir(), key=lambda p: p.name)
             if (
                 entry.is_dir()
-                and not entry.name.startswith(".")
-                and entry.name not in SKIP_DIRS
+                and not is_skipped_dir_name(entry.name, spec)
                 and not is_excluded(f"src/{entry.name}", spec)
             )
         ]

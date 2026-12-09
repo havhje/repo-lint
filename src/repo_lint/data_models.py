@@ -80,6 +80,7 @@ class StructureSpec:
     package_roots: tuple[str, ...] = ()
     exclude: tuple[str, ...] = ()
     respect_gitignore: bool = True
+    include_dot_dirs: tuple[str, ...] = ()
     gitignored_dirs: frozenset[str] = frozenset()
     gitignored_files: frozenset[str] = frozenset()
     source_paths: tuple[str, ...] | None = None

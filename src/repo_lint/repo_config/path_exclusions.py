@@ -20,6 +20,27 @@ SKIP_DIRS: frozenset[str] = frozenset({
 })
 
 
+def is_dot_dir_included(name: str, spec: StructureSpec | None) -> bool:
+    """Return True when dot-folder `name` matches a `[lint].include_dot_dirs` entry.
+
+    Names in `SKIP_DIRS` (such as `.git` and `.venv`) never count as included.
+    """
+    if spec is None or not spec.include_dot_dirs or name in SKIP_DIRS:
+        return False
+    return any(fnmatch.fnmatchcase(name, pattern) for pattern in spec.include_dot_dirs)
+
+
+def is_skipped_dir_name(name: str, spec: StructureSpec | None = None) -> bool:
+    """Return True when a folder named `name` must never be entered by rules or walkers.
+
+    That is every name in `SKIP_DIRS`, and every dot-folder not opted in through
+    `[lint].include_dot_dirs`. Dot-files are not folders: callers skip them separately.
+    """
+    if name in SKIP_DIRS:
+        return True
+    return name.startswith(".") and not is_dot_dir_included(name, spec)
+
+
 def _inside_git_repo(root: Path) -> bool:
     current = root.resolve()
     for candidate in (current, *current.parents):
@@ -117,7 +138,7 @@ def is_excluded(
 
     parts = rel.split("/")
 
-    if any(part in SKIP_DIRS or part.startswith(".") for part in parts):
+    if any(is_skipped_dir_name(part, spec) for part in parts):
         return True
 
     if spec is not None and parts[0] in spec.ignore_roots:
