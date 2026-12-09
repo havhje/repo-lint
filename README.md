@@ -21,13 +21,13 @@ Requires Python 3.11 or newer. `repo-lint` has zero runtime dependencies outside
 Install globally with [`uv`](https://docs.astral.sh/uv/):
 
 ```bash
-uv tool install "git+https://github.com/havhje/repo-lint@v0.1.1"
+uv tool install "git+https://github.com/havhje/repo-lint@v0.2.0"
 ```
 
 Or run on demand without installing via `uvx`:
 
 ```bash
-uvx --from "git+https://github.com/havhje/repo-lint@v0.1.1" repo-lint --all
+uvx --from "git+https://github.com/havhje/repo-lint@v0.2.0" repo-lint --all
 ```
 
 ## CLI reference
@@ -313,11 +313,11 @@ jobs:
       - name: Repo lint diff ratchet (PR)
         if: github.event_name == 'pull_request'
         run: >-
-          uvx --from "git+https://github.com/havhje/repo-lint@v0.1.1"
+          uvx --from "git+https://github.com/havhje/repo-lint@v0.2.0"
           repo-lint --diff "origin/${{ github.base_ref }}" --check-ruff-diff --check-ty-diff
       - name: Repo lint full report (main)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: >-
-          uvx --from "git+https://github.com/havhje/repo-lint@v0.1.1"
+          uvx --from "git+https://github.com/havhje/repo-lint@v0.2.0"
           repo-lint --all --report-only
 ```
