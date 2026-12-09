@@ -308,12 +308,30 @@ def _is_line_in_diff_scope(rel: str, row: int, scope: DiffScope) -> bool:
     return row in scope.changed_lines.get(rel, ())
 
 
-def _resolve_ruff_command() -> list[str] | None:
+def _venv_executable(root: Path, tool_name: str) -> str | None:
+    for rel_candidate in (
+        Path(".venv") / "bin" / tool_name,
+        Path(".venv") / "Scripts" / f"{tool_name}.exe",
+    ):
+        candidate = root / rel_candidate
+        if candidate.is_file():
+            return str(candidate)
+    return None
+
+
+def _resolve_ruff_command(root: Path | None = None) -> list[str] | None:
+    if root is not None:
+        venv_ruff = _venv_executable(root, "ruff")
+        if venv_ruff is not None:
+            return [venv_ruff]
     if importlib.util.find_spec("ruff") is not None:
         return [sys.executable, "-m", "ruff"]
     ruff_bin = shutil.which("ruff")
     if ruff_bin is not None:
         return [ruff_bin]
+    uvx_bin = shutil.which("uvx")
+    if uvx_bin is not None:
+        return [uvx_bin, "ruff"]
     return None
 
 
@@ -334,11 +352,14 @@ def run_ruff_diff(
     if not targets:
         return ToolDiffResult(exit_code=0, output="", files=())
 
-    base_cmd = _resolve_ruff_command()
+    base_cmd = _resolve_ruff_command(root)
     if base_cmd is None:
         return ToolDiffResult(
             exit_code=2,
-            output="ruff is not installed (neither `python -m ruff` nor `ruff` on PATH).",
+            output=(
+                "ruff is not installed "
+                "(neither target .venv, `python -m ruff`, `ruff`, nor `uvx` found)."
+            ),
             files=tuple(targets),
         )
 
@@ -403,7 +424,11 @@ def run_ruff_diff(
     return ToolDiffResult(exit_code=exit_code, output="\n".join(kept_lines), files=tuple(targets))
 
 
-def _resolve_ty_command() -> list[str] | None:
+def _resolve_ty_command(root: Path | None = None) -> list[str] | None:
+    if root is not None:
+        venv_ty = _venv_executable(root, "ty")
+        if venv_ty is not None:
+            return [venv_ty]
     ty_bin = shutil.which("ty")
     if ty_bin is not None:
         return [ty_bin]
@@ -430,7 +455,7 @@ def run_ty_diff(
     if not targets:
         return ToolDiffResult(exit_code=0, output="", files=())
 
-    base_cmd = _resolve_ty_command()
+    base_cmd = _resolve_ty_command(root)
     if base_cmd is None:
         return ToolDiffResult(
             exit_code=2,

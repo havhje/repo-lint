@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import fnmatch
+import subprocess
+from dataclasses import replace
 from pathlib import Path
 
 from repo_lint.models import StructureSpec
@@ -16,6 +18,71 @@ SKIP_DIRS: frozenset[str] = frozenset({
     "dist",
     "build",
 })
+
+
+def _inside_git_repo(root: Path) -> bool:
+    current = root.resolve()
+    for candidate in (current, *current.parents):
+        if (candidate / ".git").exists():
+            return True
+    return False
+
+
+def load_gitignore_exclusions(root: Path) -> tuple[frozenset[str], frozenset[str]]:
+    """Return `(ignored_dirs, ignored_files)` relative to `root` from Git's ignore rules."""
+    if not _inside_git_repo(root):
+        return frozenset(), frozenset()
+
+    try:
+        completed = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(root),
+                "ls-files",
+                "--others",
+                "--ignored",
+                "--exclude-standard",
+                "--directory",
+                "-z",
+            ],
+            capture_output=True,
+            check=False,
+        )
+    except OSError:
+        return frozenset(), frozenset()
+
+    if completed.returncode != 0 or not completed.stdout:
+        return frozenset(), frozenset()
+
+    ignored_dirs: set[str] = set()
+    ignored_files: set[str] = set()
+    for raw_entry in completed.stdout.decode("utf-8", errors="surrogateescape").split("\0"):
+        if not raw_entry:
+            continue
+        is_dir = raw_entry.endswith("/")
+        norm = normalize_rel_path(raw_entry)
+        if not norm:
+            continue
+        if is_dir:
+            ignored_dirs.add(norm)
+        else:
+            ignored_files.add(norm)
+
+    return frozenset(ignored_dirs), frozenset(ignored_files)
+
+
+def attach_gitignore_exclusions(root: Path, spec: StructureSpec) -> StructureSpec:
+    """Populate `gitignored_dirs` and `gitignored_files` on `spec` when enabled."""
+    if not spec.respect_gitignore:
+        if spec.gitignored_dirs or spec.gitignored_files:
+            return replace(spec, gitignored_dirs=frozenset(), gitignored_files=frozenset())
+        return spec
+
+    ignored_dirs, ignored_files = load_gitignore_exclusions(root)
+    if not ignored_dirs and not ignored_files:
+        return spec
+    return replace(spec, gitignored_dirs=ignored_dirs, gitignored_files=ignored_files)
 
 
 def normalize_rel_path(path: str | Path, *, root: Path | None = None) -> str:
@@ -55,6 +122,14 @@ def is_excluded(
 
     if spec is not None and parts[0] in spec.ignore_roots:
         return True
+
+    if spec is not None and spec.respect_gitignore:
+        if rel in spec.gitignored_files or rel in spec.gitignored_dirs:
+            return True
+        if spec.gitignored_dirs:
+            for i in range(1, len(parts)):
+                if "/".join(parts[:i]) in spec.gitignored_dirs:
+                    return True
 
     if spec is not None:
         for raw_pat in spec.exclude:

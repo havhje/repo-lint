@@ -20,13 +20,13 @@ Requires Python 3.11 or newer. `repo-lint` has zero runtime dependencies outside
 Install globally with [`uv`](https://docs.astral.sh/uv/):
 
 ```bash
-uv tool install "git+https://github.com/havhje/repo-lint@v0.1.0"
+uv tool install "git+https://github.com/havhje/repo-lint@v0.1.1"
 ```
 
 Or run on demand without installing via `uvx`:
 
 ```bash
-uvx --from "git+https://github.com/havhje/repo-lint@v0.1.0" repo-lint --all
+uvx --from "git+https://github.com/havhje/repo-lint@v0.1.1" repo-lint --all
 ```
 
 ## CLI reference
@@ -84,7 +84,7 @@ repo-lint init [--root PATH] [--package-name NAME] [--dry-run] [--profile python
 
 All tables in `structure.toml` are optional. When `structure.toml` is absent, `RL001` and `RL005` are no-ops while `RL002`, `RL003`, `RL004`, `RL006`, and `RL007` run with safe defaults. Invalid TOML, wrong types, limits `< 1`, invalid naming cases, or invalid regexes exit `2`.
 
-Built-in exclusions always skip dot-files/dot-directories (`.git`, `.github`, `.venv`, `.scratch`, etc.) and common build/cache directories (`__pycache__`, `.pytest_cache`, `.ruff_cache`, `.mypy_cache`, `node_modules`, `dist`, `build`).
+Built-in exclusions always skip dot-files/dot-directories (`.git`, `.github`, `.venv`, `.scratch`, etc.), common build/cache directories (`__pycache__`, `.pytest_cache`, `.ruff_cache`, `.mypy_cache`, `node_modules`, `dist`, `build`), and Git-ignored paths inside Git repositories (disable via `[lint].respect_gitignore = false`).
 
 ```toml
 # Allowed top-level directories and ignored roots
@@ -132,6 +132,7 @@ package_roots = ["packages/*"]
 # Exclusions and scoped tool paths
 [lint]
 exclude = [".scratch", "dist", "build", "docs/archive"]
+respect_gitignore = true                   # skip untracked .gitignore paths automatically
 source_paths = ["src", "packages/*/src"]   # used by RL006, RL007
 ruff_paths = ["src", "tests"]              # used by --check-ruff-diff
 ruff_extend_select = ["I", "UP"]           # layered via --extend-select
@@ -226,11 +227,11 @@ jobs:
       - name: Repo lint diff ratchet (PR)
         if: github.event_name == 'pull_request'
         run: >-
-          uvx --from "git+https://github.com/havhje/repo-lint@v0.1.0"
+          uvx --from "git+https://github.com/havhje/repo-lint@v0.1.1"
           repo-lint --diff "origin/${{ github.base_ref }}" --check-ruff-diff --check-ty-diff
       - name: Repo lint full report (main)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: >-
-          uvx --from "git+https://github.com/havhje/repo-lint@v0.1.0"
+          uvx --from "git+https://github.com/havhje/repo-lint@v0.1.1"
           repo-lint --all --report-only
 ```

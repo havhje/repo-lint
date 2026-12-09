@@ -5,7 +5,11 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-from repo_lint.exclusions import is_excluded, normalize_rel_path
+from repo_lint.exclusions import (
+    attach_gitignore_exclusions,
+    is_excluded,
+    normalize_rel_path,
+)
 from repo_lint.models import ConfigError, DirSpec, LayerSpec, StructureSpec
 
 VALID_NAMING_CASES: frozenset[str] = frozenset({"snake_case", "kebab-case", "none", "any"})
@@ -291,6 +295,11 @@ def load_structure_spec(root: Path) -> StructureSpec | None:
         if "exclude" in lint_table
         else ()
     )
+    respect_gitignore = (
+        _expect_bool(lint_table["respect_gitignore"], "[lint].respect_gitignore")
+        if "respect_gitignore" in lint_table
+        else True
+    )
     source_paths = (
         tuple(_expect_str_list(lint_table["source_paths"], "[lint].source_paths"))
         if "source_paths" in lint_table
@@ -359,7 +368,7 @@ def load_structure_spec(root: Path) -> StructureSpec | None:
     if "layers" in raw:
         layers = _parse_layers(_expect_table(raw, "layers", "layers"))
 
-    return StructureSpec(
+    spec = StructureSpec(
         allowed_roots=allowed_roots,
         ignore_roots=ignore_roots,
         root_purposes=root_purposes,
@@ -372,6 +381,7 @@ def load_structure_spec(root: Path) -> StructureSpec | None:
         allow_root_files=allow_root_files,
         package_roots=package_roots,
         exclude=exclude,
+        respect_gitignore=respect_gitignore,
         source_paths=source_paths,
         ruff_paths=ruff_paths,
         ruff_extend_select=ruff_extend_select,
@@ -383,6 +393,7 @@ def load_structure_spec(root: Path) -> StructureSpec | None:
         allow_names=allow_names,
         layers=layers,
     )
+    return attach_gitignore_exclusions(root, spec)
 
 
 def _is_declared_router(dspec: DirSpec | None) -> bool:

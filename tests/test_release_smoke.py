@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from repo_lint import __version__
 from repo_lint.cli import main
 from repo_lint.rules import ALL_RULES
 
@@ -41,7 +42,7 @@ def test_wheel_packaging_and_uvx_isolated_smoke(tmp_path: Path) -> None:
     )
     assert build_proc.returncode == 0, build_proc.stderr
 
-    wheel_path = dist_dir / "repo_lint-0.1.0-py3-none-any.whl"
+    wheel_path = dist_dir / f"repo_lint-{__version__}-py3-none-any.whl"
     assert wheel_path.is_file()
 
     with zipfile.ZipFile(wheel_path) as zf:

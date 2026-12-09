@@ -731,3 +731,34 @@ def test_diff_error_conditions_exit_2_even_with_report_only(
     captured_ty = capsys.readouterr()
     assert code_missing_ty == 2
     assert captured_ty.err.startswith("Error: ")
+
+
+def test_tool_resolvers_prefer_target_venv_and_fall_back_to_uvx(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    venv_bin = tmp_path / ".venv" / "bin"
+    venv_bin.mkdir(parents=True)
+    ruff_exe = venv_bin / "ruff"
+    ty_exe = venv_bin / "ty"
+    ruff_exe.write_text("#!/bin/sh\n", encoding="utf-8")
+    ty_exe.write_text("#!/bin/sh\n", encoding="utf-8")
+
+    assert diff_ratchet._resolve_ruff_command(tmp_path) == [str(ruff_exe)]
+    assert diff_ratchet._resolve_ty_command(tmp_path) == [str(ty_exe)]
+
+    plain_root = tmp_path / "no_venv"
+    plain_root.mkdir()
+    monkeypatch.setattr(diff_ratchet.importlib.util, "find_spec", lambda name: None)
+    monkeypatch.setattr(
+        diff_ratchet.shutil,
+        "which",
+        lambda name: "/usr/bin/uvx" if name == "uvx" else None,
+    )
+    assert diff_ratchet._resolve_ruff_command(plain_root) == ["/usr/bin/uvx", "ruff"]
+    assert diff_ratchet._resolve_ty_command(plain_root) == [
+        "/usr/bin/uvx",
+        "--from",
+        "ty==1.3.0",
+        "ty",
+    ]

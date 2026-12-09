@@ -10,6 +10,7 @@ from repo_lint.diff_ratchet import (
     run_ruff_diff,
     run_ty_diff,
 )
+from repo_lint.exclusions import attach_gitignore_exclusions
 from repo_lint.models import (
     ConfigError,
     Diagnostic,
@@ -92,11 +93,17 @@ def run_rules(
     resolved_root = _resolve_root(root)
     rules = _normalize_selected_rules(selected_rules)
     loaded_spec = spec if spec is not None else load_structure_spec(resolved_root)
+    fallback_spec = (
+        attach_gitignore_exclusions(resolved_root, StructureSpec())
+        if loaded_spec is None
+        else loaded_spec
+    )
 
     diagnostics: list[Diagnostic] = []
     for rule_id in rules:
         handler = RULE_CHECKS[rule_id]
-        diagnostics.extend(handler(resolved_root, loaded_spec))
+        rule_spec = loaded_spec if rule_id == "RL001" else fallback_spec
+        diagnostics.extend(handler(resolved_root, rule_spec))
 
     diagnostics.sort(key=lambda d: (d.rule, d.path, d.line, d.message))
     return diagnostics
@@ -119,18 +126,21 @@ def run_lint(
 
     spec = load_structure_spec(resolved_root)
     diagnostics = run_rules(resolved_root, selected_rules, spec=spec)
+    diff_spec = (
+        spec if spec is not None else attach_gitignore_exclusions(resolved_root, StructureSpec())
+    )
 
     ruff_diff: ToolDiffResult | None = None
     ty_diff: ToolDiffResult | None = None
     if diff_ref is not None:
         scope = compute_diff_scope(resolved_root, diff_ref)
-        diagnostics = filter_diagnostics_for_diff(diagnostics, scope, resolved_root, spec)
+        diagnostics = filter_diagnostics_for_diff(diagnostics, scope, resolved_root, diff_spec)
         if check_ruff_diff:
-            ruff_diff = run_ruff_diff(resolved_root, scope, spec)
+            ruff_diff = run_ruff_diff(resolved_root, scope, diff_spec)
             if ruff_diff.exit_code == 2:
                 raise ToolExecutionError(ruff_diff.output or "ruff diff check failed.")
         if check_ty_diff:
-            ty_diff = run_ty_diff(resolved_root, scope, spec)
+            ty_diff = run_ty_diff(resolved_root, scope, diff_spec)
             if ty_diff.exit_code == 2:
                 raise ToolExecutionError(ty_diff.output or "ty diff check failed.")
 

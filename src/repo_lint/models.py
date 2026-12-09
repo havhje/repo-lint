@@ -77,6 +77,9 @@ class StructureSpec:
     allow_root_files: frozenset[str] = frozenset()
     package_roots: tuple[str, ...] = ()
     exclude: tuple[str, ...] = ()
+    respect_gitignore: bool = True
+    gitignored_dirs: frozenset[str] = frozenset()
+    gitignored_files: frozenset[str] = frozenset()
     source_paths: tuple[str, ...] | None = None
     ruff_paths: tuple[str, ...] | None = None
     ruff_extend_select: tuple[str, ...] = ()

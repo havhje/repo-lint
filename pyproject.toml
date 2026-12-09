@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "repo-lint"
-version = "0.1.0"
+version = "0.1.1"
 description = "Zero-dependency repository structure linter, PR diff ratchet, and starter template generator."
 readme = "README.md"
 requires-python = ">=3.11"
