@@ -26,6 +26,12 @@ purpose = "Matt Pocock skill configuration (issue tracker, triage labels, domain
 [dirs."docs/adr"]
 purpose = "Architectural decision records created lazily when hard-to-reverse trade-offs arise."
 
+[dirs."src/repo_lint"]
+purpose = "Core repo-lint package: data models, unified exclusions, diagnostic runner, and CLI entrypoint."
+
+[dirs."src/repo_lint/rules"]
+purpose = "Individual rule implementations and rule registry for RL001 through RL007."
+
 [lint]
 exclude = [".scratch", "dist", "build"]
 ruff_paths = ["src", "tests"]

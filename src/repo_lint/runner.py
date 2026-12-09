@@ -1,0 +1,188 @@
+from __future__ import annotations
+
+import json
+from collections.abc import Sequence
+from pathlib import Path
+
+from repo_lint.models import (
+    ConfigError,
+    Diagnostic,
+    LintResult,
+    StructureSpec,
+    ToolExecutionError,
+)
+from repo_lint.rules import ALL_RULES, RULE_CHECKS, RULE_TITLES
+
+
+def parse_rules_arg(raw: str | None) -> list[str]:
+    """Parse and validate a comma-separated `--rules` argument."""
+    if raw is None:
+        return list(ALL_RULES)
+
+    parsed: list[str] = []
+    seen: set[str] = set()
+    for token in raw.split(","):
+        rule_id = token.strip().upper()
+        if not rule_id:
+            continue
+        if rule_id not in seen:
+            seen.add(rule_id)
+            parsed.append(rule_id)
+
+    if not parsed:
+        raise ConfigError(
+            f"No valid rule IDs provided in --rules. Valid rules: {', '.join(ALL_RULES)}."
+        )
+
+    unknown = [rule_id for rule_id in parsed if rule_id not in RULE_CHECKS]
+    if unknown:
+        raise ConfigError(
+            f"Unknown rule ID(s): {', '.join(unknown)}. Valid rules: {', '.join(ALL_RULES)}."
+        )
+
+    return parsed
+
+
+def _normalize_selected_rules(selected_rules: Sequence[str] | None) -> list[str]:
+    if selected_rules is None:
+        return list(ALL_RULES)
+
+    normalized: list[str] = []
+    seen: set[str] = set()
+    for raw_id in selected_rules:
+        rule_id = raw_id.strip().upper()
+        if rule_id not in seen:
+            seen.add(rule_id)
+            normalized.append(rule_id)
+
+    unknown = [rule_id for rule_id in normalized if rule_id not in RULE_CHECKS]
+    if unknown:
+        raise ConfigError(
+            f"Unknown rule ID(s): {', '.join(unknown)}. Valid rules: {', '.join(ALL_RULES)}."
+        )
+    if not normalized:
+        raise ConfigError(
+            f"No valid rule IDs selected. Valid rules: {', '.join(ALL_RULES)}."
+        )
+    return normalized
+
+
+def _resolve_root(root: Path) -> Path:
+    resolved = root.resolve()
+    if not resolved.is_dir():
+        raise ConfigError(f"Target repository root does not exist or is not a directory: {root}")
+    return resolved
+
+
+def run_rules(
+    root: Path,
+    selected_rules: Sequence[str] | None = None,
+    *,
+    spec: StructureSpec | None = None,
+) -> list[Diagnostic]:
+    """Execute selected rules against `root` and return deterministically sorted diagnostics."""
+    resolved_root = _resolve_root(root)
+    rules = _normalize_selected_rules(selected_rules)
+
+    diagnostics: list[Diagnostic] = []
+    for rule_id in rules:
+        handler = RULE_CHECKS[rule_id]
+        diagnostics.extend(handler(resolved_root, spec))
+
+    diagnostics.sort(key=lambda d: (d.rule, d.path, d.line, d.message))
+    return diagnostics
+
+
+def run_lint(
+    root: Path,
+    *,
+    rules: Sequence[str] | None = None,
+    diff_ref: str | None = None,
+    check_ruff_diff: bool = False,
+    check_ty_diff: bool = False,
+) -> LintResult:
+    """Run repository lint checks and return a structured `LintResult`."""
+    resolved_root = _resolve_root(root)
+    selected_rules = _normalize_selected_rules(rules)
+
+    if (check_ruff_diff or check_ty_diff) and diff_ref is None:
+        raise ConfigError("--check-ruff-diff and --check-ty-diff require --diff GIT_REF.")
+
+    if diff_ref is not None:
+        raise ToolExecutionError(
+            "Git diff ratchet is not yet implemented (scheduled for Ticket #7)."
+        )
+
+    diagnostics = run_rules(resolved_root, selected_rules, spec=None)
+    counts = {
+        rule_id: sum(1 for diag in diagnostics if diag.rule == rule_id)
+        for rule_id in selected_rules
+    }
+    mode = "all" if diff_ref is None else f"diff:{diff_ref}"
+
+    return LintResult(
+        mode=mode,
+        root=resolved_root,
+        rules=tuple(selected_rules),
+        diagnostics=tuple(diagnostics),
+        counts=counts,
+    )
+
+
+def format_human(result: LintResult) -> str:
+    """Render a `LintResult` as actionable human-readable text."""
+    total = len(result.diagnostics)
+    if total == 0 and not result.has_findings:
+        return (
+            f"repo-lint ({result.mode}): 0 findings across {len(result.rules)} rules "
+            f"({', '.join(result.rules)})."
+        )
+
+    lines: list[str] = []
+    if result.diagnostics:
+        lines.append(f"repo-lint ({result.mode}): {total} finding(s)")
+        lines.append("")
+
+        by_rule: dict[str, list[Diagnostic]] = {}
+        for diag in result.diagnostics:
+            by_rule.setdefault(diag.rule, []).append(diag)
+
+        ordered_rules = list(result.rules) + [
+            rule_id for rule_id in by_rule if rule_id not in result.rules
+        ]
+        for rule_id in ordered_rules:
+            rule_diags = by_rule.get(rule_id)
+            if not rule_diags:
+                continue
+            title = RULE_TITLES.get(rule_id, rule_id)
+            lines.append(f"== {rule_id}: {title} ({len(rule_diags)}) ==")
+            for diag in rule_diags:
+                lines.append(f"  {diag.rule}  {diag.path}:{diag.line}")
+                lines.append(f"    Problem: {diag.message}")
+                lines.append(f"    Fix:     {diag.fix}")
+            lines.append("")
+
+        lines.append("Summary by rule:")
+        for rule_id in result.rules:
+            lines.append(f"  {rule_id}: {result.counts.get(rule_id, 0)}")
+    else:
+        lines.append(f"repo-lint ({result.mode}): 0 rule finding(s)")
+
+    if result.ruff_diff is not None and result.ruff_diff.output:
+        if lines:
+            lines.append("")
+        lines.append(f"[ruff-diff] (exit {result.ruff_diff.exit_code})")
+        lines.append(result.ruff_diff.output)
+
+    if result.ty_diff is not None and result.ty_diff.output:
+        if lines:
+            lines.append("")
+        lines.append(f"[ty-diff] (exit {result.ty_diff.exit_code})")
+        lines.append(result.ty_diff.output)
+
+    return "\n".join(lines)
+
+
+def format_json(result: LintResult) -> str:
+    """Render a `LintResult` as formatted JSON."""
+    return json.dumps(result.to_dict(), indent=2)

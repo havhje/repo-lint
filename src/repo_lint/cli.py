@@ -1,0 +1,150 @@
+from __future__ import annotations
+
+import argparse
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+
+from repo_lint.models import ConfigError, RepoLintError
+from repo_lint.runner import format_human, format_json, parse_rules_arg, run_lint
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Construct the top-level `repo-lint` argument parser."""
+    parser = argparse.ArgumentParser(
+        prog="repo-lint",
+        description="Repository structure linter, diff ratchet, and starter template generator.",
+    )
+
+    mode_group = parser.add_mutually_exclusive_group()
+    mode_group.add_argument(
+        "--all",
+        action="store_true",
+        help="Run all selected lint rules across the repository (default).",
+    )
+    mode_group.add_argument(
+        "--diff",
+        metavar="GIT_REF",
+        dest="diff_ref",
+        help="Ratchet checks against merge-base with GIT_REF.",
+    )
+    mode_group.add_argument(
+        "--map",
+        action="store_true",
+        dest="show_map",
+        help="Print the repository structure map from structure.toml.",
+    )
+
+    parser.add_argument(
+        "--check-ruff-diff",
+        action="store_true",
+        help="Run Ruff on diff-scoped Python files (requires --diff).",
+    )
+    parser.add_argument(
+        "--check-ty-diff",
+        action="store_true",
+        help="Run ty on diff-scoped Python files (requires --diff).",
+    )
+    parser.add_argument(
+        "--report-only",
+        action="store_true",
+        help="Exit 0 even when findings exist (errors still exit 2).",
+    )
+    parser.add_argument(
+        "--rules",
+        metavar="LIST",
+        default=None,
+        help="Comma-separated subset of rule IDs (e.g. RL001,RL004).",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        dest="as_json",
+        help="Emit structured JSON output.",
+    )
+    parser.add_argument(
+        "--root",
+        type=Path,
+        default=Path.cwd(),
+        help="Target repository root (defaults to current working directory).",
+    )
+
+    subparsers = parser.add_subparsers(dest="command")
+    init_parser = subparsers.add_parser(
+        "init",
+        help="Scaffold a baseline structure.toml, AGENTS.md, and starter layout.",
+    )
+    init_parser.add_argument(
+        "--root",
+        type=Path,
+        dest="init_root",
+        default=None,
+        help="Target repository root (defaults to current working directory).",
+    )
+    init_parser.add_argument(
+        "--package-name",
+        default=None,
+        help="Python package name under src/ (inferred from root directory if omitted).",
+    )
+    init_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Print planned CREATE/SKIP actions without writing files.",
+    )
+    init_parser.add_argument(
+        "--profile",
+        default="python-uv",
+        help="Starter template profile (default: python-uv).",
+    )
+
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """CLI entrypoint for `repo-lint`."""
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    try:
+        if args.command == "init":
+            target_root = (args.init_root or args.root or Path.cwd()).resolve()
+            raise RepoLintError(
+                f"`repo-lint init` for {target_root} is not yet implemented "
+                "(scheduled for Ticket #8)."
+            )
+
+        target_root = (args.root or Path.cwd()).resolve()
+
+        if args.show_map:
+            if args.check_ruff_diff or args.check_ty_diff:
+                raise ConfigError("--check-ruff-diff and --check-ty-diff require --diff GIT_REF.")
+            if not target_root.is_dir():
+                raise ConfigError(f"Target repository root does not exist: {target_root}")
+            if not (target_root / "structure.toml").is_file():
+                raise ConfigError(f"Missing structure.toml in {target_root}.")
+            raise RepoLintError("--map is not yet implemented (scheduled for Ticket #3).")
+
+        selected_rules = parse_rules_arg(args.rules)
+        result = run_lint(
+            target_root,
+            rules=selected_rules,
+            diff_ref=args.diff_ref,
+            check_ruff_diff=args.check_ruff_diff,
+            check_ty_diff=args.check_ty_diff,
+        )
+
+        if args.as_json:
+            print(format_json(result))
+        else:
+            print(format_human(result))
+
+        if result.has_findings and not args.report_only:
+            return 1
+        return 0
+    except RepoLintError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

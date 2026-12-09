@@ -1,0 +1,163 @@
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+
+class RepoLintError(Exception):
+    """Base exception for repo-lint operational errors."""
+
+
+class ConfigError(RepoLintError, ValueError):
+    """Raised on invalid CLI options, missing/invalid structure.toml, or invalid regex/config."""
+
+
+class ToolExecutionError(RepoLintError, RuntimeError):
+    """Raised when git, ruff, or ty fails or is unavailable."""
+
+
+DEFAULT_BANNED_NAMES: frozenset[str] = frozenset({
+    "utils", "util", "helpers", "helper", "misc", "common", "shared",
+    "stuff", "temp", "tmp", "old", "new", "v2", "v3", "final", "backup", "copy",
+})
+
+
+@dataclass(frozen=True)
+class Diagnostic:
+    """Single actionable lint finding."""
+
+    rule: str
+    path: str
+    line: int
+    message: str
+    fix: str
+
+    def to_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class DirSpec:
+    """Declarative directory entry from `[dirs."..."]` in `structure.toml`."""
+
+    path: str
+    purpose: str = ""
+    role: str | None = None
+    allow_files: bool = True
+    allowed_subdirs: tuple[str, ...] | None = None
+    max_files: int | None = None
+    file_pattern: str | None = None
+    subdir_pattern: str | None = None
+
+
+@dataclass(frozen=True)
+class LayerSpec:
+    """Opt-in `[layers]` specification for RL005."""
+
+    order: dict[str, int] = field(default_factory=dict)
+    allow: dict[str, frozenset[str]] = field(default_factory=dict)
+    module_map: dict[str, str] = field(default_factory=dict)
+    package: str | None = None
+    allow_same_layer: bool = False
+
+
+@dataclass(frozen=True)
+class StructureSpec:
+    """Parsed `structure.toml` specification."""
+
+    allowed_roots: tuple[str, ...] = ()
+    ignore_roots: frozenset[str] = frozenset()
+    root_purposes: dict[str, str] = field(default_factory=dict)
+    root_purpose_depths: dict[str, int] = field(default_factory=dict)
+    facets: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    max_files_per_code_dir: int = 10
+    require_purpose: bool = True
+    code_extensions: tuple[str, ...] = (".py", ".lua", ".ts", ".js", ".typ", ".sh")
+    dirs: dict[str, DirSpec] = field(default_factory=dict)
+    allow_root_files: frozenset[str] = frozenset()
+    package_roots: tuple[str, ...] = ()
+    exclude: tuple[str, ...] = ()
+    source_paths: tuple[str, ...] | None = None
+    ruff_paths: tuple[str, ...] | None = None
+    ruff_extend_select: tuple[str, ...] = ()
+    ty_paths: tuple[str, ...] | None = None
+    code_case: str = "snake_case"
+    docs_case: str | None = None
+    ban_generic_names: bool = True
+    banned_names: frozenset[str] | None = None
+    allow_names: frozenset[str] = frozenset()
+    layers: LayerSpec | None = None
+
+
+@dataclass(frozen=True)
+class DiffScope:
+    """Files and 1-based line numbers changed relative to merge-base(git_ref, HEAD)."""
+
+    changed_lines: dict[str, set[int]]
+    untracked_files: frozenset[str]
+    deleted_files: frozenset[str]
+    added_files: frozenset[str] = frozenset()
+
+    @property
+    def active_files(self) -> set[str]:
+        return set(self.changed_lines) | set(self.untracked_files)
+
+    @property
+    def new_files(self) -> set[str]:
+        return set(self.added_files) | set(self.untracked_files)
+
+    @property
+    def all_touched_files(self) -> set[str]:
+        return self.active_files | set(self.deleted_files)
+
+
+@dataclass(frozen=True)
+class ToolDiffResult:
+    """Outcome of `--check-ruff-diff` or `--check-ty-diff`."""
+
+    exit_code: int
+    output: str
+    files: tuple[str, ...]
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "exit_code": self.exit_code,
+            "files": list(self.files),
+            "output": self.output,
+        }
+
+
+@dataclass(frozen=True)
+class LintResult:
+    """Structured result returned by `run_lint(...)`."""
+
+    mode: str
+    root: Path
+    rules: tuple[str, ...]
+    diagnostics: tuple[Diagnostic, ...]
+    counts: dict[str, int]
+    ruff_diff: ToolDiffResult | None = None
+    ty_diff: ToolDiffResult | None = None
+
+    @property
+    def has_findings(self) -> bool:
+        return (
+            bool(self.diagnostics)
+            or (self.ruff_diff is not None and self.ruff_diff.exit_code != 0)
+            or (self.ty_diff is not None and self.ty_diff.exit_code != 0)
+        )
+
+    def to_dict(self) -> dict[str, object]:
+        payload: dict[str, object] = {
+            "mode": self.mode,
+            "root": str(self.root),
+            "rules": list(self.rules),
+            "total": len(self.diagnostics),
+            "counts": dict(self.counts),
+            "diagnostics": [d.to_dict() for d in self.diagnostics],
+        }
+        if self.ruff_diff is not None:
+            payload["ruff_diff"] = self.ruff_diff.to_dict()
+        if self.ty_diff is not None:
+            payload["ty_diff"] = self.ty_diff.to_dict()
+        return payload
