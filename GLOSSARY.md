@@ -40,6 +40,6 @@ _Avoid_: Incremental mode, partial lint.
 The idempotent set of baseline repository files (`pyproject.toml`, `structure.toml`, `GLOSSARY.md`, `AGENTS.md`, `CLAUDE.md`, `src/<pkg>/`, `tests/`, `.github/workflows/ci.yml`) scaffolded by `repo-lint init` without overwriting existing files.
 _Avoid_: Boilerplate generator, repo cookiecutter.
 
-**Live hook**:
-The cross-harness `repo-lint-hook` adapter (Track C) that runs fast path/file checks on agent file writes across Claude Code, Pi, Codex, and Antigravity so structural or naming mistakes are caught mid-turn.
-_Avoid_: Pre-commit hook (a live hook fires on agent tool calls, not git commits).
+**Stop hook**:
+The cross-harness `repo-lint-hook` adapter (Track C) that runs the **diff ratchet** (plus Ruff and `ty` diff checks) on uncommitted changes when a coding agent ends its turn in Claude Code, Codex, Antigravity, or Pi, and keeps the agent going once to fix new findings.
+_Avoid_: Live hook, pre-write hook (it runs once at the end of a turn, not on each file write), pre-commit hook (it fires on agent turns, not git commits).

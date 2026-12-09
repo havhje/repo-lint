@@ -12,6 +12,7 @@ Fast-growing Python repositories tend to drift toward flat directories, vague **
 - **Actionable diagnostics (`RL001`–`RL007`)**: Every **diagnostic** reports a stable rule ID, repository-relative `path:line`, clear explanation, and exact remediation target.
 - **Diff ratchet (`--diff`)**: Evaluates changes against `git merge-base <git-ref> HEAD` (with `--no-renames`) so legacy repositories can enforce rules on newly added or modified files and lines from day one, alongside optional Ruff and `ty` diff checks.
 - **Starter template (`repo-lint init`)**: Idempotently scaffolds a compliant baseline repository (`pyproject.toml`, `structure.toml`, `GLOSSARY.md`, `AGENTS.md`, `CLAUDE.md` symlink, `src/<pkg>/`, `tests/`, `.github/workflows/ci.yml`) without overwriting existing files.
+- **Cross-harness stop hook (`repo-lint-hook`)**: Runs the diff ratchet with Ruff and `ty` diff checks on uncommitted changes when a coding agent ends its turn in Claude Code, Codex, Antigravity, or Pi. Silent outside repositories with a `structure.toml`, and fails open on unexpected errors.
 
 ## Installation
 
@@ -192,6 +193,86 @@ repo-lint init
    repo-lint --all
    repo-lint --map
    ```
+
+## Agent stop hook (`repo-lint-hook`)
+
+`repo-lint-hook` runs the same checks as `repo-lint --diff HEAD --check-ruff-diff --check-ty-diff` on **uncommitted changes** when a coding agent ends its turn. New findings are handed back to the agent, which gets one more turn to fix them.
+
+| Situation | Result |
+|---|---|
+| No `structure.toml` between the working directory and the git root | Silent, exit `0` |
+| No uncommitted changes, or none with new findings | Silent, exit `0` |
+| New `RL001`–`RL007`, Ruff, or `ty` findings on changed files/lines | Findings returned to the agent |
+| Agent is already continuing because of a stop hook, or the turn was cancelled or errored | Silent, exit `0` (no loops) |
+| Malformed stdin, invalid `structure.toml`, missing Ruff/`ty`, or any internal error | Silent, exit `0` (fails open) |
+
+Install `repo-lint` once so the command is on `PATH` (`uv tool install`; the hook ships in releases after `v0.1.1`), then register it per harness. Pass `--no-ruff` and/or `--no-ty` to skip those checks.
+
+| Harness | Command | Where | Response when findings exist |
+|---|---|---|---|
+| Claude Code | `repo-lint-hook claude` | `Stop` hook in `~/.claude/settings.json` | `{"decision": "block", "reason": ...}` |
+| Codex | `repo-lint-hook codex` | `Stop` hook in `~/.codex/hooks.json` | `{"decision": "block", "reason": ...}` |
+| Antigravity | `repo-lint-hook agy` | `Stop` hook in `~/.gemini/config/hooks.json` | `{"decision": "continue", "reason": ...}` |
+| Pi | `repo-lint-hook check <cwd>` | Extension on `agent_before_settle` | Findings on stdout, exit `2` |
+
+Claude Code and Codex share one shape:
+
+```json
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          { "type": "command", "command": "repo-lint-hook claude", "timeout": 60 }
+        ]
+      }
+    ]
+  }
+}
+```
+
+Antigravity (`hooks.json`):
+
+```json
+{
+  "repo-lint": {
+    "Stop": [
+      { "type": "command", "command": "repo-lint-hook agy", "timeout": 60 }
+    ]
+  }
+}
+```
+
+Pi has no command hooks; a small extension calls check mode and asks for one continuation when the exit code is `2`:
+
+```typescript
+import { execFile } from "node:child_process";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+
+export default function repoLintStop(pi: ExtensionAPI) {
+  let asked = false;
+  pi.on("before_agent_start", () => {
+    asked = false;
+  });
+  pi.on("agent_before_settle", async (event, ctx) => {
+    if (asked) return;
+    const findings = await new Promise<string>((done) => {
+      execFile("repo-lint-hook", ["check", ctx.cwd], { timeout: 60000 }, (err, stdout) => {
+        done(err && (err as { code?: unknown }).code === 2 ? stdout.trim() : "");
+      });
+    });
+    if (!findings) return;
+    asked = true;
+    return {
+      entries: [
+        ...event.entries,
+        { type: "custom_message", customType: "repo-lint", content: findings, display: true },
+      ],
+      continue: true,
+    };
+  });
+}
+```
 
 ## CI workflow snippet
 

@@ -1,0 +1,348 @@
+from __future__ import annotations
+
+import io
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from repo_lint import hook
+from repo_lint.hook import run_hook
+
+STRUCTURE_TOML = """
+[roots]
+allowed = ["src"]
+
+[roots.purpose]
+src = "Package source."
+
+[dirs."src/pkg"]
+purpose = "Core package."
+
+[lint]
+ruff_paths = ["src"]
+ty_paths = ["src"]
+"""
+
+JSON_HARNESSES = ("claude", "codex", "agy")
+LINT_ONLY = ("--no-ruff", "--no-ty")
+
+
+def _git(repo: Path, *args: str) -> None:
+    proc = subprocess.run(
+        ["git", *args],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise AssertionError(
+            f"git {' '.join(args)} failed ({proc.returncode}):\n"
+            f"stdout={proc.stdout}\nstderr={proc.stderr}"
+        )
+
+
+def _write(repo: Path, rel: str, content: str) -> None:
+    target = repo / rel
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(content, encoding="utf-8")
+
+
+def _make_repo(tmp_path: Path, files: dict[str, str], *, commit: bool = True) -> Path:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-b", "main")
+    _git(repo, "config", "user.email", "test@example.com")
+    _git(repo, "config", "user.name", "Test User")
+    for rel, content in files.items():
+        _write(repo, rel, content)
+    if commit:
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-m", "initial commit")
+    return repo
+
+
+def _governed_repo(tmp_path: Path) -> Path:
+    return _make_repo(
+        tmp_path,
+        {
+            "structure.toml": STRUCTURE_TOML,
+            "src/pkg/__init__.py": "",
+            "src/pkg/core.py": "VALUE = 1\n",
+        },
+    )
+
+
+def _run(
+    args: list[str],
+    payload: object | None = None,
+    *,
+    raw_stdin: str | None = None,
+) -> tuple[int, str]:
+    stdin_text = raw_stdin if raw_stdin is not None else json.dumps(payload)
+    out = io.StringIO()
+    code = run_hook(args, stdin=io.StringIO(stdin_text), stdout=out)
+    return code, out.getvalue()
+
+
+def _stop_payload(harness: str, cwd: Path) -> dict[str, object]:
+    if harness == "agy":
+        return {
+            "hookEventName": "Stop",
+            "terminationReason": "NO_TOOL_CALL",
+            "continuationActive": False,
+            "workspacePaths": [str(cwd)],
+            "cwd": str(cwd),
+        }
+    return {"hook_event_name": "Stop", "stop_hook_active": False, "cwd": str(cwd)}
+
+
+@pytest.mark.parametrize("harness", JSON_HARNESSES)
+def test_json_harness_is_silent_outside_governed_repos(tmp_path: Path, harness: str) -> None:
+    repo = _make_repo(tmp_path, {"README.md": "# plain\n"})
+    _write(repo, "utils.py", "x = 1\n")
+
+    assert _run([harness, *LINT_ONLY], _stop_payload(harness, repo)) == (0, "")
+
+
+def test_structure_toml_above_the_git_root_does_not_govern_the_repo(tmp_path: Path) -> None:
+    _write(tmp_path, "structure.toml", STRUCTURE_TOML)
+    repo = _make_repo(tmp_path, {"README.md": "# plain\n"})
+    _write(repo, "utils.py", "x = 1\n")
+
+    assert _run(["claude", *LINT_ONLY], _stop_payload("claude", repo)) == (0, "")
+    assert _run(["check", str(repo), *LINT_ONLY]) == (0, "")
+
+
+@pytest.mark.parametrize("harness", JSON_HARNESSES)
+def test_json_harness_is_silent_without_uncommitted_changes(tmp_path: Path, harness: str) -> None:
+    repo = _governed_repo(tmp_path)
+
+    assert _run([harness, *LINT_ONLY], _stop_payload(harness, repo)) == (0, "")
+
+
+@pytest.mark.parametrize("harness", JSON_HARNESSES)
+def test_json_harness_is_silent_when_uncommitted_changes_are_clean(
+    tmp_path: Path, harness: str
+) -> None:
+    repo = _governed_repo(tmp_path)
+    _write(repo, "src/pkg/parser.py", "VALUE = 2\n")
+
+    assert _run([harness, *LINT_ONLY], _stop_payload(harness, repo)) == (0, "")
+
+
+@pytest.mark.parametrize(
+    ("harness", "decision"),
+    [("claude", "block"), ("codex", "block"), ("agy", "continue")],
+)
+def test_json_harness_keeps_the_agent_going_on_new_findings(
+    tmp_path: Path, harness: str, decision: str
+) -> None:
+    repo = _governed_repo(tmp_path)
+    _write(repo, "src/pkg/utils.py", "x = 1\n")
+
+    code, output = _run([harness, *LINT_ONLY], _stop_payload(harness, repo))
+
+    assert code == 0
+    response = json.loads(output)
+    assert set(response) == {"decision", "reason"}
+    assert response["decision"] == decision
+    assert "RL007" in response["reason"]
+    assert "src/pkg/utils.py" in response["reason"]
+    assert "repo-lint --map" in response["reason"]
+
+
+def test_pi_check_mode_prints_findings_and_exits_2(tmp_path: Path) -> None:
+    repo = _governed_repo(tmp_path)
+    _write(repo, "src/pkg/utils.py", "x = 1\n")
+
+    code, output = _run(["check", str(repo), *LINT_ONLY])
+
+    assert code == 2
+    assert "RL007" in output
+    assert "src/pkg/utils.py" in output
+    assert "repo-lint --map" in output
+
+
+def test_pi_check_mode_is_silent_when_clean_or_ungoverned(tmp_path: Path) -> None:
+    repo = _governed_repo(tmp_path)
+    assert _run(["check", str(repo), *LINT_ONLY]) == (0, "")
+
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    assert _run(["check", str(plain), *LINT_ONLY]) == (0, "")
+
+
+@pytest.mark.parametrize(
+    ("harness", "guard"),
+    [
+        ("claude", {"stop_hook_active": True}),
+        ("codex", {"stop_hook_active": True}),
+        ("agy", {"continuationActive": True}),
+        ("agy", {"terminationReason": "USER_CANCELED"}),
+        ("agy", {"terminationReason": "ERROR"}),
+        ("agy", {"terminationReason": "MAX_FORCED_INVOCATIONS"}),
+    ],
+)
+def test_loop_guards_and_abnormal_stops_never_force_another_turn(
+    tmp_path: Path, harness: str, guard: dict[str, object]
+) -> None:
+    repo = _governed_repo(tmp_path)
+    _write(repo, "src/pkg/utils.py", "x = 1\n")
+    payload = {**_stop_payload(harness, repo), **guard}
+
+    assert _run([harness, *LINT_ONLY], payload) == (0, "")
+
+
+def test_legacy_findings_in_untouched_files_are_ignored(tmp_path: Path) -> None:
+    repo = _make_repo(
+        tmp_path,
+        {
+            "structure.toml": STRUCTURE_TOML,
+            "src/pkg/__init__.py": "",
+            "src/pkg/utils.py": "x = 1\n",
+        },
+    )
+    _write(repo, "src/pkg/parser.py", "VALUE = 2\n")
+
+    assert _run(["claude", *LINT_ONLY], _stop_payload("claude", repo)) == (0, "")
+
+
+def test_cwd_inside_a_subdirectory_resolves_the_governed_root(tmp_path: Path) -> None:
+    repo = _governed_repo(tmp_path)
+    _write(repo, "src/pkg/helpers.py", "x = 1\n")
+
+    code, output = _run(["claude", *LINT_ONLY], _stop_payload("claude", repo / "src" / "pkg"))
+
+    assert code == 0
+    assert "src/pkg/helpers.py" in json.loads(output)["reason"]
+
+
+def test_agy_falls_back_to_workspace_paths_without_cwd(tmp_path: Path) -> None:
+    repo = _governed_repo(tmp_path)
+    _write(repo, "src/pkg/utils.py", "x = 1\n")
+    payload = _stop_payload("agy", repo)
+    del payload["cwd"]
+
+    code, output = _run(["agy", *LINT_ONLY], payload)
+
+    assert code == 0
+    assert json.loads(output)["decision"] == "continue"
+
+
+def test_repo_without_commits_checks_every_new_file(tmp_path: Path) -> None:
+    repo = _make_repo(
+        tmp_path,
+        {
+            "structure.toml": STRUCTURE_TOML,
+            "src/pkg/__init__.py": "",
+            "src/pkg/utils.py": "x = 1\n",
+        },
+        commit=False,
+    )
+
+    code, output = _run(["check", str(repo), *LINT_ONLY])
+
+    assert code == 2
+    assert "src/pkg/utils.py" in output
+
+
+@pytest.mark.parametrize("harness", JSON_HARNESSES)
+@pytest.mark.parametrize("raw_stdin", ["", "   \n", "{not json", "[1, 2]", '"text"', "null"])
+def test_malformed_stdin_fails_open(harness: str, raw_stdin: str) -> None:
+    assert _run([harness], raw_stdin=raw_stdin) == (0, "")
+
+
+@pytest.mark.parametrize("args", [[], ["unknown"], ["--no-ruff"]])
+def test_unknown_or_missing_harness_fails_open(tmp_path: Path, args: list[str]) -> None:
+    repo = _governed_repo(tmp_path)
+    _write(repo, "src/pkg/utils.py", "x = 1\n")
+
+    assert _run(args, _stop_payload("claude", repo)) == (0, "")
+
+
+def test_unexpected_internal_error_fails_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _governed_repo(tmp_path)
+    _write(repo, "src/pkg/utils.py", "x = 1\n")
+
+    def _boom(*_args: object, **_kwargs: object) -> str:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(hook, "evaluate_stop_hook", _boom)
+
+    assert _run(["claude"], _stop_payload("claude", repo)) == (0, "")
+    assert _run(["check", str(repo)]) == (0, "")
+
+
+def test_invalid_structure_toml_fails_open(tmp_path: Path) -> None:
+    repo = _governed_repo(tmp_path)
+    _write(repo, "structure.toml", "[roots\nallowed = ")
+    _write(repo, "src/pkg/utils.py", "x = 1\n")
+
+    assert _run(["claude", *LINT_ONLY], _stop_payload("claude", repo)) == (0, "")
+
+
+def test_missing_ruff_and_ty_do_not_block_the_stop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _governed_repo(tmp_path)
+    _write(repo, "src/pkg/parser.py", "import os\n")
+    monkeypatch.setattr(hook, "run_ruff_diff", _tool_missing)
+    monkeypatch.setattr(hook, "run_ty_diff", _tool_missing)
+
+    assert _run(["claude"], _stop_payload("claude", repo)) == (0, "")
+
+
+def _tool_missing(*_args: object, **_kwargs: object) -> hook.ToolDiffResult:
+    return hook.ToolDiffResult(exit_code=2, output="tool is not installed", files=())
+
+
+def test_ruff_findings_on_changed_lines_are_reported(tmp_path: Path) -> None:
+    if shutil.which("ruff") is None and shutil.which("uvx") is None:
+        pytest.skip("ruff is not available in the test environment")
+    repo = _governed_repo(tmp_path)
+    _write(repo, "src/pkg/parser.py", "import os\n")
+
+    code, output = _run(["claude", "--no-ty"], _stop_payload("claude", repo))
+
+    assert code == 0
+    reason = json.loads(output)["reason"]
+    assert "F401" in reason
+    assert "src/pkg/parser.py" in reason
+
+
+def test_long_reasons_are_truncated_with_a_rerun_hint(tmp_path: Path) -> None:
+    repo = _governed_repo(tmp_path)
+    for index in range(120):
+        _write(repo, f"src/pkg/sub_{index:03d}/utils.py", "x = 1\n")
+
+    code, output = _run(["check", str(repo), *LINT_ONLY])
+
+    assert code == 2
+    assert len(output) <= hook.MAX_REASON_CHARS + 1
+    assert "truncated" in output
+    assert "repo-lint --diff HEAD" in output
+
+
+def test_module_entrypoint_reads_stdin_and_emits_json(tmp_path: Path) -> None:
+    repo = _governed_repo(tmp_path)
+    _write(repo, "src/pkg/utils.py", "x = 1\n")
+
+    proc = subprocess.run(
+        [sys.executable, "-m", "repo_lint.hook", "claude", *LINT_ONLY],
+        input=json.dumps(_stop_payload("claude", repo)),
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=tmp_path,
+    )
+
+    assert proc.returncode == 0
+    assert proc.stderr == ""
+    assert json.loads(proc.stdout)["decision"] == "block"

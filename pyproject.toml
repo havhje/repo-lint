@@ -12,6 +12,7 @@ dependencies = []
 
 [project.scripts]
 repo-lint = "repo_lint.cli:main"
+repo-lint-hook = "repo_lint.hook:main"
 
 [dependency-groups]
 dev = [
