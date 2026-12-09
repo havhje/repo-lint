@@ -4,6 +4,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from repo_lint.models import Diagnostic, StructureSpec
+from repo_lint.rules.structure_rule import check_rl001
 
 RuleCheck = Callable[[Path, StructureSpec | None], list[Diagnostic]]
 
@@ -35,4 +36,12 @@ def _noop_rule(root: Path, spec: StructureSpec | None) -> list[Diagnostic]:
     return []
 
 
-RULE_CHECKS: dict[str, RuleCheck] = {rule_id: _noop_rule for rule_id in ALL_RULES}
+RULE_CHECKS: dict[str, RuleCheck] = {
+    "RL001": check_rl001,
+    "RL002": _noop_rule,
+    "RL003": _noop_rule,
+    "RL004": _noop_rule,
+    "RL005": _noop_rule,
+    "RL006": _noop_rule,
+    "RL007": _noop_rule,
+}

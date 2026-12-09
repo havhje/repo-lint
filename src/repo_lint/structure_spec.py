@@ -1,0 +1,519 @@
+from __future__ import annotations
+
+import re
+import tomllib
+from pathlib import Path
+from typing import Any
+
+from repo_lint.exclusions import is_excluded, normalize_rel_path
+from repo_lint.models import ConfigError, DirSpec, LayerSpec, StructureSpec
+
+VALID_NAMING_CASES: frozenset[str] = frozenset({"snake_case", "kebab-case", "none", "any"})
+PURPOSE_EXEMPT_DIR_NAMES: frozenset[str] = frozenset({"tests", "docs"})
+
+
+def _expect_table(parent: dict[str, Any], key: str, context: str) -> dict[str, Any]:
+    if key not in parent:
+        return {}
+    value = parent[key]
+    if not isinstance(value, dict):
+        raise ConfigError(f"[{context}] in structure.toml must be a TOML table.")
+    return value
+
+
+def _expect_str(value: Any, context: str) -> str:
+    if not isinstance(value, str):
+        raise ConfigError(f"{context} in structure.toml must be a string.")
+    return value
+
+
+def _expect_bool(value: Any, context: str) -> bool:
+    if not isinstance(value, bool):
+        raise ConfigError(f"{context} in structure.toml must be a boolean.")
+    return value
+
+
+def _expect_int(value: Any, context: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ConfigError(f"{context} in structure.toml must be an integer.")
+    return value
+
+
+def _expect_pos_int(value: Any, context: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ConfigError(f"{context} in structure.toml must be an integer >= 1.")
+    return value
+
+
+def _expect_str_list(value: Any, context: str) -> list[str]:
+    if not isinstance(value, list):
+        raise ConfigError(f"{context} in structure.toml must be a list of strings.")
+    items: list[str] = []
+    for idx, item in enumerate(value):
+        if not isinstance(item, str):
+            raise ConfigError(f"{context}[{idx}] in structure.toml must be a string.")
+        items.append(item)
+    return items
+
+
+def _expect_str_dict(value: Any, context: str) -> dict[str, str]:
+    if not isinstance(value, dict):
+        raise ConfigError(f"{context} in structure.toml must be a TOML table.")
+    result: dict[str, str] = {}
+    for key, item in value.items():
+        if not isinstance(key, str) or not isinstance(item, str):
+            raise ConfigError(f"{context} in structure.toml must map strings to strings.")
+        result[key] = item
+    return result
+
+
+def _strip_dir_name(raw_name: str, context: str) -> str:
+    cleaned = raw_name.strip().strip("/")
+    if not cleaned:
+        raise ConfigError(f"{context} in structure.toml must not contain empty names.")
+    return cleaned
+
+
+def _parse_dirs(dirs_table: dict[str, Any]) -> dict[str, DirSpec]:
+    dirs: dict[str, DirSpec] = {}
+    for raw_key, raw_entry in dirs_table.items():
+        if not isinstance(raw_key, str):
+            raise ConfigError("[dirs] keys in structure.toml must be strings.")
+        norm_path = normalize_rel_path(raw_key)
+        if not norm_path:
+            raise ConfigError("[dirs] directory key in structure.toml must not be empty.")
+        if norm_path in dirs:
+            raise ConfigError(f"Duplicate [dirs] entry for '{norm_path}' in structure.toml.")
+        if not isinstance(raw_entry, dict):
+            raise ConfigError(f'[dirs."{raw_key}"] in structure.toml must be a TOML table.')
+
+        ctx = f'[dirs."{norm_path}"]'
+        purpose = (
+            _expect_str(raw_entry["purpose"], f"{ctx}.purpose") if "purpose" in raw_entry else ""
+        )
+        role = _expect_str(raw_entry["role"], f"{ctx}.role") if "role" in raw_entry else None
+        allow_files = (
+            _expect_bool(raw_entry["allow_files"], f"{ctx}.allow_files")
+            if "allow_files" in raw_entry
+            else (role != "router")
+        )
+        allowed_subdirs: tuple[str, ...] | None = None
+        if "allowed_subdirs" in raw_entry:
+            raw_subdirs = _expect_str_list(raw_entry["allowed_subdirs"], f"{ctx}.allowed_subdirs")
+            allowed_subdirs = tuple(
+                _strip_dir_name(name, f"{ctx}.allowed_subdirs") for name in raw_subdirs
+            )
+
+        max_files = (
+            _expect_pos_int(raw_entry["max_files"], f"{ctx}.max_files")
+            if "max_files" in raw_entry
+            else None
+        )
+
+        file_pattern: str | None = None
+        if "file_pattern" in raw_entry:
+            file_pattern = _expect_str(raw_entry["file_pattern"], f"{ctx}.file_pattern")
+            try:
+                re.compile(file_pattern)
+            except re.error as exc:
+                raise ConfigError(
+                    f"Invalid regex in {ctx}.file_pattern ('{file_pattern}'): {exc}"
+                ) from exc
+
+        subdir_pattern: str | None = None
+        if "subdir_pattern" in raw_entry:
+            subdir_pattern = _expect_str(raw_entry["subdir_pattern"], f"{ctx}.subdir_pattern")
+            try:
+                re.compile(subdir_pattern)
+            except re.error as exc:
+                raise ConfigError(
+                    f"Invalid regex in {ctx}.subdir_pattern ('{subdir_pattern}'): {exc}"
+                ) from exc
+
+        dirs[norm_path] = DirSpec(
+            path=norm_path,
+            purpose=purpose,
+            role=role,
+            allow_files=allow_files,
+            allowed_subdirs=allowed_subdirs,
+            max_files=max_files,
+            file_pattern=file_pattern,
+            subdir_pattern=subdir_pattern,
+        )
+    return dirs
+
+
+def _parse_layers(layers_table: dict[str, Any]) -> LayerSpec:
+    package = (
+        _expect_str(layers_table["package"], "[layers].package")
+        if "package" in layers_table
+        else None
+    )
+    allow_same_layer = (
+        _expect_bool(layers_table["allow_same_layer"], "[layers].allow_same_layer")
+        if "allow_same_layer" in layers_table
+        else False
+    )
+
+    order: dict[str, int] = {}
+    if "order" in layers_table:
+        raw_order = _expect_table(layers_table, "order", "layers.order")
+        for unit, rank in raw_order.items():
+            if not isinstance(unit, str) or not unit:
+                raise ConfigError(
+                    "[layers.order] keys in structure.toml must be non-empty strings."
+                )
+            order[unit] = _expect_int(rank, f"[layers.order].{unit}")
+
+    allow: dict[str, frozenset[str]] = {}
+    if "allow" in layers_table:
+        raw_allow = _expect_table(layers_table, "allow", "layers.allow")
+        for unit, targets in raw_allow.items():
+            if not isinstance(unit, str) or not unit:
+                raise ConfigError(
+                    "[layers.allow] keys in structure.toml must be non-empty strings."
+                )
+            allow[unit] = frozenset(_expect_str_list(targets, f"[layers.allow].{unit}"))
+
+    module_map: dict[str, str] = {}
+    if "module_map" in layers_table:
+        module_map = _expect_str_dict(layers_table["module_map"], "[layers.module_map]")
+
+    return LayerSpec(
+        order=order,
+        allow=allow,
+        module_map=module_map,
+        package=package,
+        allow_same_layer=allow_same_layer,
+    )
+
+
+def load_structure_spec(root: Path) -> StructureSpec | None:
+    """Parse `root / structure.toml` into a `StructureSpec`, or return `None` if absent."""
+    spec_path = root / "structure.toml"
+    if not spec_path.exists() and not spec_path.is_symlink():
+        return None
+    if spec_path.is_symlink() and not spec_path.exists():
+        raise ConfigError(f"Broken structure.toml symlink at {spec_path}.")
+    if not spec_path.is_file():
+        raise ConfigError(f"structure.toml at {spec_path} is not a regular file.")
+
+    try:
+        with spec_path.open("rb") as handle:
+            raw = tomllib.load(handle)
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        raise ConfigError(f"Invalid structure.toml at {spec_path}: {exc}") from exc
+
+    roots_table = _expect_table(raw, "roots", "roots")
+    allowed_roots = (
+        tuple(
+            _strip_dir_name(name, "[roots].allowed")
+            for name in _expect_str_list(roots_table["allowed"], "[roots].allowed")
+        )
+        if "allowed" in roots_table
+        else ()
+    )
+    ignore_roots = (
+        frozenset(
+            _strip_dir_name(name, "[roots].ignore")
+            for name in _expect_str_list(roots_table["ignore"], "[roots].ignore")
+        )
+        if "ignore" in roots_table
+        else frozenset()
+    )
+    root_purposes: dict[str, str] = {}
+    if "purpose" in roots_table:
+        raw_purposes = _expect_str_dict(roots_table["purpose"], "[roots.purpose]")
+        for key, text in raw_purposes.items():
+            root_purposes[_strip_dir_name(key, "[roots.purpose]")] = text
+
+    root_purpose_depths: dict[str, int] = {}
+    if "purpose_depth" in roots_table:
+        raw_depths = _expect_table(roots_table, "purpose_depth", "roots.purpose_depth")
+        for key, depth in raw_depths.items():
+            cleaned_key = _strip_dir_name(str(key), "[roots.purpose_depth]")
+            root_purpose_depths[cleaned_key] = _expect_pos_int(
+                depth, f"[roots.purpose_depth].{cleaned_key}"
+            )
+
+    facets_table = _expect_table(raw, "facets", "facets")
+    facets: dict[str, tuple[str, ...]] = {}
+    for facet_name, values in facets_table.items():
+        facets[facet_name] = tuple(_expect_str_list(values, f"[facets].{facet_name}"))
+
+    defaults_table = _expect_table(raw, "defaults", "defaults")
+    max_files_per_code_dir = (
+        _expect_pos_int(
+            defaults_table["max_files_per_code_dir"], "[defaults].max_files_per_code_dir"
+        )
+        if "max_files_per_code_dir" in defaults_table
+        else 10
+    )
+    require_purpose = (
+        _expect_bool(defaults_table["require_purpose"], "[defaults].require_purpose")
+        if "require_purpose" in defaults_table
+        else True
+    )
+    if "code_extensions" in defaults_table:
+        raw_exts = _expect_str_list(defaults_table["code_extensions"], "[defaults].code_extensions")
+        normalized_exts: list[str] = []
+        for idx, ext in enumerate(raw_exts):
+            cleaned_ext = ext.strip()
+            if not cleaned_ext or cleaned_ext == ".":
+                raise ConfigError(f"[defaults].code_extensions[{idx}] must not be empty.")
+            ext_val = cleaned_ext if cleaned_ext.startswith(".") else f".{cleaned_ext}"
+            normalized_exts.append(ext_val)
+        code_extensions = tuple(normalized_exts)
+    else:
+        code_extensions = (".py", ".lua", ".ts", ".js", ".typ", ".sh")
+
+    dirs = _parse_dirs(_expect_table(raw, "dirs", "dirs"))
+
+    layout_table = _expect_table(raw, "layout", "layout")
+    allow_root_files = (
+        frozenset(_expect_str_list(layout_table["allow_root_files"], "[layout].allow_root_files"))
+        if "allow_root_files" in layout_table
+        else frozenset()
+    )
+    package_roots = (
+        tuple(
+            normalize_rel_path(item)
+            for item in _expect_str_list(layout_table["package_roots"], "[layout].package_roots")
+            if normalize_rel_path(item)
+        )
+        if "package_roots" in layout_table
+        else ()
+    )
+
+    lint_table = _expect_table(raw, "lint", "lint")
+    exclude = (
+        tuple(_expect_str_list(lint_table["exclude"], "[lint].exclude"))
+        if "exclude" in lint_table
+        else ()
+    )
+    source_paths = (
+        tuple(_expect_str_list(lint_table["source_paths"], "[lint].source_paths"))
+        if "source_paths" in lint_table
+        else None
+    )
+    ruff_paths = (
+        tuple(_expect_str_list(lint_table["ruff_paths"], "[lint].ruff_paths"))
+        if "ruff_paths" in lint_table
+        else None
+    )
+    ruff_extend_select = (
+        tuple(_expect_str_list(lint_table["ruff_extend_select"], "[lint].ruff_extend_select"))
+        if "ruff_extend_select" in lint_table
+        else ()
+    )
+    ty_paths = (
+        tuple(_expect_str_list(lint_table["ty_paths"], "[lint].ty_paths"))
+        if "ty_paths" in lint_table
+        else None
+    )
+
+    naming_table = _expect_table(raw, "naming", "naming")
+    code_case = (
+        _expect_str(naming_table["code_case"], "[naming].code_case")
+        if "code_case" in naming_table
+        else "snake_case"
+    )
+    if code_case not in VALID_NAMING_CASES:
+        raise ConfigError(
+            f"Invalid [naming].code_case '{code_case}' in structure.toml. "
+            f"Expected one of: {', '.join(sorted(VALID_NAMING_CASES))}."
+        )
+
+    docs_case: str | None = None
+    if "docs_case" in naming_table:
+        docs_case = _expect_str(naming_table["docs_case"], "[naming].docs_case")
+        if docs_case not in VALID_NAMING_CASES:
+            raise ConfigError(
+                f"Invalid [naming].docs_case '{docs_case}' in structure.toml. "
+                f"Expected one of: {', '.join(sorted(VALID_NAMING_CASES))}."
+            )
+
+    ban_generic_names = (
+        _expect_bool(naming_table["ban_generic_names"], "[naming].ban_generic_names")
+        if "ban_generic_names" in naming_table
+        else True
+    )
+    banned_names = (
+        frozenset(
+            name.lower()
+            for name in _expect_str_list(naming_table["banned_names"], "[naming].banned_names")
+        )
+        if "banned_names" in naming_table
+        else None
+    )
+    allow_names = (
+        frozenset(
+            name.lower()
+            for name in _expect_str_list(naming_table["allow_names"], "[naming].allow_names")
+        )
+        if "allow_names" in naming_table
+        else frozenset()
+    )
+
+    layers: LayerSpec | None = None
+    if "layers" in raw:
+        layers = _parse_layers(_expect_table(raw, "layers", "layers"))
+
+    return StructureSpec(
+        allowed_roots=allowed_roots,
+        ignore_roots=ignore_roots,
+        root_purposes=root_purposes,
+        root_purpose_depths=root_purpose_depths,
+        facets=facets,
+        max_files_per_code_dir=max_files_per_code_dir,
+        require_purpose=require_purpose,
+        code_extensions=code_extensions,
+        dirs=dirs,
+        allow_root_files=allow_root_files,
+        package_roots=package_roots,
+        exclude=exclude,
+        source_paths=source_paths,
+        ruff_paths=ruff_paths,
+        ruff_extend_select=ruff_extend_select,
+        ty_paths=ty_paths,
+        code_case=code_case,
+        docs_case=docs_case,
+        ban_generic_names=ban_generic_names,
+        banned_names=banned_names,
+        allow_names=allow_names,
+        layers=layers,
+    )
+
+
+def _is_declared_router(dspec: DirSpec | None) -> bool:
+    return dspec is not None and (dspec.role == "router" or not dspec.allow_files)
+
+
+def is_governed_structural_dir(rel: str, spec: StructureSpec, *, root: Path) -> bool:
+    """Return True if `rel` is a governed directory requiring a 1-line `purpose`."""
+    norm = normalize_rel_path(rel)
+    if not norm or is_excluded(norm, spec):
+        return False
+
+    parts = norm.split("/")
+    top = parts[0]
+    if top not in spec.allowed_roots:
+        return False
+
+    depth = len(parts)
+    if depth >= 2 and parts[-1] in PURPOSE_EXEMPT_DIR_NAMES:
+        return False
+
+    if depth == 1:
+        return True
+
+    parent_rel = "/".join(parts[:-1])
+    parent_is_router = _is_declared_router(spec.dirs.get(parent_rel))
+
+    if top in spec.root_purpose_depths:
+        configured_depth = spec.root_purpose_depths[top]
+        return depth <= configured_depth or (depth == configured_depth + 1 and parent_is_router)
+
+    if (root / top / parts[1] / "src").is_dir():
+        if depth == 2:
+            return True
+        if depth == 3:
+            return False
+        if parts[2] != "src":
+            return parent_is_router
+        if depth in (4, 5):
+            return True
+        return depth == 6 and parent_is_router
+
+    if top == "src":
+        if depth in (2, 3):
+            return True
+        return parent_is_router
+
+    if top == "tests":
+        return False
+
+    return depth == 2 or parent_is_router
+
+
+def _collect_children_by_parent(spec: StructureSpec) -> tuple[list[str], dict[str, list[str]]]:
+    top_roots: list[str] = []
+    seen_top: set[str] = set()
+    children_by_parent: dict[str, list[str]] = {}
+    seen_nodes: set[str] = set()
+
+    def _register_node(node_path: str) -> None:
+        if node_path in seen_nodes:
+            return
+        seen_nodes.add(node_path)
+        if "/" not in node_path:
+            if node_path not in seen_top:
+                seen_top.add(node_path)
+                top_roots.append(node_path)
+            return
+        parent_path, _ = node_path.rsplit("/", 1)
+        _register_node(parent_path)
+        children_by_parent.setdefault(parent_path, []).append(node_path)
+
+    for root_name in spec.allowed_roots:
+        _register_node(root_name)
+
+    for dir_path in spec.dirs:
+        _register_node(dir_path)
+
+    return top_roots, children_by_parent
+
+
+def format_structure_map(spec: StructureSpec) -> str:
+    """Render `StructureSpec` as a human-readable repository structure map."""
+    lines: list[str] = [
+        "Repository structure map (structure.toml)",
+        (
+            f"Defaults: max_files_per_code_dir={spec.max_files_per_code_dir} "
+            "(code files per implementation dir, excluding __init__.py and tests/docs/data/assets)"
+        ),
+    ]
+
+    if spec.facets:
+        lines.append("Facets:")
+        for facet_name, values in spec.facets.items():
+            lines.append(f"  {facet_name}: {', '.join(values)}")
+
+    top_roots, children_by_parent = _collect_children_by_parent(spec)
+
+    if top_roots:
+        lines.append("")
+
+    def _render_node(node_path: str, depth: int) -> None:
+        indent = "  " * depth
+        leaf = node_path.rsplit("/", 1)[-1]
+        dspec = spec.dirs.get(node_path)
+        child_paths = children_by_parent.get(node_path, [])
+        child_names = {child.rsplit("/", 1)[-1] for child in child_paths}
+
+        tokens: list[str] = [f"{indent}{leaf}/"]
+        if _is_declared_router(dspec):
+            tokens.append("[router]")
+        if dspec is not None and dspec.max_files is not None:
+            tokens.append(f"[max_files={dspec.max_files}]")
+
+        purpose = ""
+        if dspec is not None and dspec.purpose:
+            purpose = dspec.purpose
+        elif depth == 0:
+            purpose = spec.root_purposes.get(node_path, "")
+        if purpose:
+            tokens.append(f"\u2014 {purpose}")
+
+        if dspec is not None and dspec.allowed_subdirs:
+            if not set(dspec.allowed_subdirs).issubset(child_names):
+                tokens.append(f"(allowed: {', '.join(dspec.allowed_subdirs)})")
+
+        lines.append(" ".join(tokens))
+        for child_path in child_paths:
+            _render_node(child_path, depth + 1)
+
+    for root_name in top_roots:
+        _render_node(root_name, 0)
+
+    return "\n".join(lines)

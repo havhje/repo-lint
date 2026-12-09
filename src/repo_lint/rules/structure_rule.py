@@ -1,0 +1,222 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from repo_lint.exclusions import SKIP_DIRS, is_excluded
+from repo_lint.models import Diagnostic, StructureSpec
+from repo_lint.structure_spec import is_governed_structural_dir
+
+ROUTER_ALLOWED_FILES: frozenset[str] = frozenset({
+    "__init__.py",
+    "README.md",
+    "AGENTS.md",
+    "CLAUDE.md",
+})
+
+FLATNESS_EXEMPT_SEGMENTS: frozenset[str] = frozenset({
+    "tests",
+    "data",
+    "docs",
+    "references",
+    "assets",
+})
+
+
+def _is_router(spec: StructureSpec, rel: str) -> bool:
+    dspec = spec.dirs.get(rel)
+    return dspec is not None and (dspec.role == "router" or not dspec.allow_files)
+
+
+def _has_purpose(spec: StructureSpec, rel: str) -> bool:
+    dspec = spec.dirs.get(rel)
+    if dspec is not None and dspec.purpose.strip():
+        return True
+    if "/" not in rel and spec.root_purposes.get(rel, "").strip():
+        return True
+    return False
+
+
+def check_rl001(root: Path, spec: StructureSpec | None) -> list[Diagnostic]:
+    """Validate repository layout against the declarative `structure.toml` specification."""
+    if spec is None:
+        return []
+
+    diagnostics: list[Diagnostic] = []
+    allowed_roots_set = set(spec.allowed_roots)
+
+    try:
+        top_entries = sorted(root.iterdir(), key=lambda p: p.name)
+    except OSError:
+        return []
+
+    for entry in top_entries:
+        if not entry.is_dir():
+            continue
+        if entry.name.startswith(".") or entry.name in SKIP_DIRS:
+            continue
+        if is_excluded(entry.name, spec):
+            continue
+        if entry.name not in allowed_roots_set:
+            diagnostics.append(
+                Diagnostic(
+                    rule="RL001",
+                    path=entry.name,
+                    line=1,
+                    message=(
+                        f"Unauthorized top-level directory '{entry.name}' "
+                        "(not listed in [roots].allowed)."
+                    ),
+                    fix=(
+                        f"Move '{entry.name}' under an allowed root or declare it in "
+                        "structure.toml (run `repo-lint --map` to inspect allowed roots)."
+                    ),
+                )
+            )
+
+    disallowed_router_subdirs: set[str] = set()
+    for rel, dspec in sorted(spec.dirs.items()):
+        if not _is_router(spec, rel) or is_excluded(rel, spec):
+            continue
+        router_dir = root / rel
+        if not router_dir.is_dir():
+            continue
+        try:
+            router_entries = sorted(router_dir.iterdir(), key=lambda p: p.name)
+        except OSError:
+            continue
+
+        for entry in router_entries:
+            child_rel = f"{rel}/{entry.name}"
+            if entry.is_dir():
+                if entry.name.startswith(".") or entry.name in SKIP_DIRS:
+                    continue
+                if is_excluded(child_rel, spec):
+                    continue
+                if dspec.allowed_subdirs is not None and entry.name not in dspec.allowed_subdirs:
+                    disallowed_router_subdirs.add(child_rel)
+                    allowed_list = ", ".join(dspec.allowed_subdirs) or "(none)"
+                    diagnostics.append(
+                        Diagnostic(
+                            rule="RL001",
+                            path=child_rel,
+                            line=1,
+                            message=(
+                                f"Unauthorized subdirectory '{child_rel}' inside router "
+                                f"directory '{rel}' (allowed: {allowed_list})."
+                            ),
+                            fix=(
+                                f"Move '{child_rel}' or add '{entry.name}' to allowed_subdirs "
+                                f'for [dirs."{rel}"] in structure.toml.'
+                            ),
+                        )
+                    )
+            else:
+                if entry.name in ROUTER_ALLOWED_FILES or entry.name.startswith("."):
+                    continue
+                if is_excluded(child_rel, spec):
+                    continue
+                diagnostics.append(
+                    Diagnostic(
+                        rule="RL001",
+                        path=child_rel,
+                        line=1,
+                        message=(
+                            f"Loose file '{child_rel}' inside router directory '{rel}' "
+                            "(router directories do not hold implementation files)."
+                        ),
+                        fix=(
+                            f"Move '{child_rel}' into an allowed child subdirectory under "
+                            f"'{rel}/' or set allow_files = true in [dirs.\"{rel}\"] "
+                            "in structure.toml."
+                        ),
+                    )
+                )
+
+    code_extensions_lower = {ext.lower() for ext in spec.code_extensions}
+    visited_dirs: set[str] = set()
+
+    def _walk_allowed(current_dir: Path, rel: str) -> None:
+        if rel in visited_dirs:
+            return
+        visited_dirs.add(rel)
+
+        if (
+            spec.require_purpose
+            and rel not in disallowed_router_subdirs
+            and is_governed_structural_dir(rel, spec, root=root)
+            and not _has_purpose(spec, rel)
+        ):
+            target_hint = (
+                f'[roots.purpose].{rel} or [dirs."{rel}"]'
+                if "/" not in rel
+                else f'[dirs."{rel}"]'
+            )
+            diagnostics.append(
+                Diagnostic(
+                    rule="RL001",
+                    path=rel,
+                    line=1,
+                    message=f"Governed directory '{rel}' is missing a 1-line purpose.",
+                    fix=f"Add a 1-line purpose under {target_hint} in structure.toml.",
+                )
+            )
+
+        try:
+            entries = sorted(current_dir.iterdir(), key=lambda p: p.name)
+        except OSError:
+            return
+
+        parts = rel.split("/")
+        if not any(seg in FLATNESS_EXEMPT_SEGMENTS for seg in parts):
+            code_count = 0
+            for entry in entries:
+                if not entry.is_file():
+                    continue
+                if entry.name.startswith(".") or entry.name == "__init__.py":
+                    continue
+                if entry.suffix.lower() not in code_extensions_lower:
+                    continue
+                if is_excluded(f"{rel}/{entry.name}", spec):
+                    continue
+                code_count += 1
+
+            dspec = spec.dirs.get(rel)
+            cap = (
+                dspec.max_files
+                if (dspec is not None and dspec.max_files is not None)
+                else spec.max_files_per_code_dir
+            )
+            if code_count > cap:
+                diagnostics.append(
+                    Diagnostic(
+                        rule="RL001",
+                        path=rel,
+                        line=1,
+                        message=(
+                            f"Flatness cap exceeded: '{rel}' contains {code_count} direct code "
+                            f"files (anti-flatness cap is {cap})."
+                        ),
+                        fix=(
+                            f"Split cohesive modules in '{rel}' into subpackages or set "
+                            f'max_files in [dirs."{rel}"] in structure.toml.'
+                        ),
+                    )
+                )
+
+        for entry in entries:
+            if not entry.is_dir():
+                continue
+            if entry.name.startswith(".") or entry.name in SKIP_DIRS:
+                continue
+            child_rel = f"{rel}/{entry.name}"
+            if is_excluded(child_rel, spec):
+                continue
+            _walk_allowed(entry, child_rel)
+
+    for allowed_root in spec.allowed_roots:
+        root_dir = root / allowed_root
+        if not root_dir.is_dir() or is_excluded(allowed_root, spec):
+            continue
+        _walk_allowed(root_dir, allowed_root)
+
+    return diagnostics

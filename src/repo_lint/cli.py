@@ -7,6 +7,7 @@ from pathlib import Path
 
 from repo_lint.models import ConfigError, RepoLintError
 from repo_lint.runner import format_human, format_json, parse_rules_arg, run_lint
+from repo_lint.structure_spec import format_structure_map, load_structure_spec
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -120,9 +121,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 raise ConfigError("--check-ruff-diff and --check-ty-diff require --diff GIT_REF.")
             if not target_root.is_dir():
                 raise ConfigError(f"Target repository root does not exist: {target_root}")
-            if not (target_root / "structure.toml").is_file():
+            spec = load_structure_spec(target_root)
+            if spec is None:
                 raise ConfigError(f"Missing structure.toml in {target_root}.")
-            raise RepoLintError("--map is not yet implemented (scheduled for Ticket #3).")
+            print(format_structure_map(spec))
+            return 0
 
         selected_rules = parse_rules_arg(args.rules)
         result = run_lint(

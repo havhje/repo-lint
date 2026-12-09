@@ -12,6 +12,7 @@ from repo_lint.models import (
     ToolExecutionError,
 )
 from repo_lint.rules import ALL_RULES, RULE_CHECKS, RULE_TITLES
+from repo_lint.structure_spec import load_structure_spec
 
 
 def parse_rules_arg(raw: str | None) -> list[str]:
@@ -83,11 +84,12 @@ def run_rules(
     """Execute selected rules against `root` and return deterministically sorted diagnostics."""
     resolved_root = _resolve_root(root)
     rules = _normalize_selected_rules(selected_rules)
+    loaded_spec = spec if spec is not None else load_structure_spec(resolved_root)
 
     diagnostics: list[Diagnostic] = []
     for rule_id in rules:
         handler = RULE_CHECKS[rule_id]
-        diagnostics.extend(handler(resolved_root, spec))
+        diagnostics.extend(handler(resolved_root, loaded_spec))
 
     diagnostics.sort(key=lambda d: (d.rule, d.path, d.line, d.message))
     return diagnostics
@@ -113,7 +115,8 @@ def run_lint(
             "Git diff ratchet is not yet implemented (scheduled for Ticket #7)."
         )
 
-    diagnostics = run_rules(resolved_root, selected_rules, spec=None)
+    spec = load_structure_spec(resolved_root)
+    diagnostics = run_rules(resolved_root, selected_rules, spec=spec)
     counts = {
         rule_id: sum(1 for diag in diagnostics if diag.rule == rule_id)
         for rule_id in selected_rules
