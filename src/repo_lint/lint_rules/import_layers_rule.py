@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from repo_lint.data_models import Diagnostic, LayerSpec, StructureSpec
+from repo_lint.lint_rules.public_interface_rule import UnitImports, check_public_interface
 from repo_lint.repo_config.path_exclusions import (
     is_excluded,
     is_skipped_dir_name,
@@ -393,6 +394,21 @@ def _check_import_cycles(
     return diagnostics
 
 
+def _check_public_only(
+    root: Path, unit_files: list[_SourceUnitFile], pkg_name: str | None, layers: LayerSpec
+) -> list[Diagnostic]:
+    sources = [
+        UnitImports(
+            rel_path=source_file.rel_path,
+            unit=source_file.unit,
+            pkg_parts=source_file.pkg_parts,
+            import_nodes=_parse_import_nodes(source_file),
+        )
+        for source_file in unit_files
+    ]
+    return check_public_interface(root, sources, pkg_name, layers)
+
+
 def check_rl005(root: Path, spec: StructureSpec | None) -> list[Diagnostic]:
     """Enforce one-way imports between units: no loops, plus the declared `[layers]` order."""
     effective_spec = spec if spec is not None else StructureSpec()
@@ -461,5 +477,8 @@ def check_rl005(root: Path, spec: StructureSpec | None) -> list[Diagnostic]:
                         ),
                     )
                 )
+
+    if layers.public_only:
+        diagnostics.extend(_check_public_only(root, unit_files, pkg_name, layers))
 
     return diagnostics

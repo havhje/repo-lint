@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 from repo_lint.data_models import StructureSpec
 from repo_lint.repo_config.structure_spec import is_declared_router
+from repo_lint.repo_config.unit_exports import count_public_names
 
 VALID_NAMING_CASES: frozenset[str] = frozenset({"snake_case", "kebab-case", "none", "any"})
 PURPOSE_EXEMPT_DIR_NAMES: frozenset[str] = frozenset({"tests", "docs"})
@@ -48,19 +51,33 @@ def _unit_purpose(unit: str, spec: StructureSpec) -> str:
     return ""
 
 
-def _format_import_chain(spec: StructureSpec) -> list[str]:
+def _public_names_note(unit: str, spec: StructureSpec, root: Path | None) -> str:
+    if root is None or spec.layers is None or not spec.layers.public_only:
+        return ""
+    count = count_public_names(root, spec, unit)
+    if count is None:
+        return ""
+    return f" ({count} public name{'' if count == 1 else 's'})"
+
+
+def _format_import_chain(spec: StructureSpec, root: Path | None = None) -> list[str]:
     if spec.layers is None or not spec.layers.order:
         return []
     lines = ["", "Import chain ([layers.order]; a unit may import only units listed below it):"]
     ranked = sorted(spec.layers.order.items(), key=lambda item: (-item[1], item[0]))
     for unit, rank in ranked:
         purpose = _unit_purpose(unit, spec)
-        lines.append(f"  {rank}  {unit}" + (f" \u2014 {purpose}" if purpose else ""))
+        label = unit + _public_names_note(unit, spec, root)
+        lines.append(f"  {rank}  {label}" + (f" \u2014 {purpose}" if purpose else ""))
     return lines
 
 
-def format_structure_map(spec: StructureSpec) -> str:
-    """Render `StructureSpec` as a human-readable repository structure map."""
+def format_structure_map(spec: StructureSpec, root: Path | None = None) -> str:
+    """Render `StructureSpec` as a human-readable repository structure map.
+
+    With `root`, units that define `__all__` show their number of public names when
+    `[layers].public_only` is on.
+    """
     lines: list[str] = [
         "Repository structure map (structure.toml)",
         (
@@ -114,5 +131,5 @@ def format_structure_map(spec: StructureSpec) -> str:
     for root_name in top_roots:
         _render_node(root_name, 0)
 
-    lines.extend(_format_import_chain(spec))
+    lines.extend(_format_import_chain(spec, root))
     return "\n".join(lines)

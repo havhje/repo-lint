@@ -130,7 +130,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             spec = load_structure_spec(target_root)
             if spec is None:
                 raise ConfigError(f"Missing structure.toml in {target_root}.")
-            print(format_structure_map(spec))
+            print(format_structure_map(spec, target_root))
             return 0
 
         selected_rules = parse_rules_arg(args.rules)

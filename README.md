@@ -77,7 +77,7 @@ repo-lint init [--root PATH] [--package-name NAME] [--dry-run] [--profile python
 | `RL002` | Root and package layout hygiene | Flags loose `.py` or `.db` files at repository root (unless listed in `[layout].allow_root_files`) and verifies declared `[layout].package_roots` contain `pyproject.toml`, `src/`, `tests/`, and no loose `.py` files directly inside the package root. |
 | `RL003` | `AGENTS.md` and `CLAUDE.md` parity | Ensures every `CLAUDE.md` has a sibling `AGENTS.md` and is either a valid symlink to `AGENTS.md` or a regular file containing `@AGENTS.md`. |
 | `RL004` | Python comment hygiene | Tokenizes Python comments (`tokenize.COMMENT`, ignoring strings/docstrings) and flags decorative `# ----`/`# ====`/`# ####` banners, bare `# noqa` without explicit rule codes, and untracked `# HACK`/`# FIXME`/`# TEMPORARY` comments lacking `#<num>` or a URL. |
-| `RL005` | One-way imports between units | Checks AST `import` / `from ... import` statements (including relative imports) between workspace packages (`packages/*/src`) or single-package units (`src/<pkg>/<unit>`, a subpackage or a top-level module). Always reports import loops between units, even without `[layers]` (disable with `[layers].detect_cycles = false`). With `[layers.order]`, rejects upward or cross-layer imports; with `[layers].require_all_units = true`, every unit must be listed in the order. `repo-lint --map` prints the order top to bottom. |
+| `RL005` | One-way imports between units | Checks AST `import` / `from ... import` statements (including relative imports) between workspace packages (`packages/*/src`) or single-package units (`src/<pkg>/<unit>`, a subpackage or a top-level module). Always reports import loops between units, even without `[layers]` (disable with `[layers].detect_cycles = false`). With `[layers.order]`, rejects upward or cross-layer imports; with `[layers].require_all_units = true`, every unit must be listed in the order. With `[layers].public_only = true`, an import from one unit into another must go through the unit itself (`import pkg.unit`, `from pkg import unit`, `from pkg.unit import name`); reaching an inner module is a finding, see [Public interface of a unit](#public-interface-of-a-unit). `repo-lint --map` prints the order top to bottom. |
 | `RL006` | No runtime `sys.path` mutation | Parses AST across source roots and forbids mutating calls (`append`, `insert`, `extend`, `remove`, `pop`, `clear`, `reverse`, `sort`) or assignments/deletions targeting `sys.path` (including `import sys as ...` and `from sys import path as ...`). |
 | `RL007` | Deterministic naming guardrails | Bans **junk-drawer names** (`utils`, `helpers`, `common`, `misc`, `shared`, `stuff`, `temp`, `tmp`, `old`, `new`, `v2`, `v3`, `final`, `backup`, `copy`) in code roots, enforces `[naming].code_case` (`snake_case` by default), optional `[naming].docs_case` under `docs/` and `skills/`, optional minimum word counts for code file and directory names (`min_words_file`, `min_words_dir`; words are split on `_` and `-`), and per-directory `file_pattern` / `subdir_pattern` regexes. |
 
@@ -194,6 +194,7 @@ package = "my_pkg"             # optional for single-package mode under src/<pac
 allow_same_layer = false       # applies to [layers.order] checks
 require_all_units = true       # every unit must appear in [layers.order] or [layers.allow] (default false)
 detect_cycles = true           # report import loops between units, also without an order (default true)
+public_only = true             # cross-unit imports must go through the unit's top level (default false)
 
 [layers.order]
 models = 0
@@ -204,10 +205,37 @@ cli = 2
 # Optional explicit per-unit allowlist (overrides [layers.order] for that unit)
 cli = ["services", "models"]
 
+[layers.public]
+# Optional escape list for public_only: inner modules other units may import directly,
+# one line per unit, names relative to the unit
+services = ["report_builder"]  # allows my_pkg.services.report_builder
+
 [layers.module_map]
 # Optional mapping from imported top-level module name to layer unit
 external_models = "models"
 ```
+
+### Public interface of a unit
+
+With `[layers].public_only = true`, `RL005` also checks *where* a cross-unit import lands. It works with or without `[layers.order]`, in single-package mode (`src/<pkg>/<unit>`) and for workspace packages (`packages/*/src`), and with `--diff`. Imports inside one unit are never touched.
+
+| Import in another unit | Result |
+|---|---|
+| `import pkg.unit`, `from pkg import unit`, `from .. import unit` | Always allowed. |
+| `from pkg.unit import name` | Allowed when `name` is public (see below). |
+| `from pkg.unit import *` | Allowed: it only brings in public names. |
+| `from pkg.unit.inner_module import name`, `import pkg.unit.inner_module`, `from ..unit.inner_module import name` | Finding: reaches inside the unit. |
+| `from pkg.unit import inner_module` | Finding, unless the unit's `__init__.py` binds `inner_module` itself (`from . import inner_module`) and it is public. |
+
+Which names are public is decided by the unit's interface file: `__init__.py` for a sub-package, the module itself for a top-level module unit (`src/<pkg>/<unit>.py`).
+
+- If the file defines `__all__`, only the names in it are public. Importing another name is a finding whose fix names the file to add it to.
+- If there is no `__all__`, every name bound at the top level of the file that does not start with an underscore is public.
+- `__all__` is read without running the code: a list or tuple of string literals, plus `__all__ += [...]`, `__all__.extend([...])` and `__all__.append("...")`. If `__all__` is built any other way, `repo-lint` does not guess: it treats the file as having no `__all__` and falls back to the underscore rule.
+
+`[layers.public]` lists deliberate exceptions: inner modules that other units may import directly. Entries are matched exactly (listing a sub-package does not open the modules inside it), and an entry for a unit or module that does not exist is ignored, like unknown units in `[layers.allow]`. A `[layers.module_map]` prefix is checked only when the mapped module lives in the repository. Attribute access after `import pkg.unit` (such as `pkg.unit.inner_module.run()`) is not checked.
+
+With `public_only` on, `repo-lint --map` shows the number of public names next to each unit that defines a readable `__all__`, for example `2  lint_rules (5 public names) — purpose`.
 
 ### Linting dot-folders
 

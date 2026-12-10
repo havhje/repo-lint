@@ -81,6 +81,8 @@ class LayerSpec:
     allow_same_layer: bool = False
     require_all_units: bool = False
     detect_cycles: bool = True
+    public_only: bool = False
+    public: dict[str, frozenset[str]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
