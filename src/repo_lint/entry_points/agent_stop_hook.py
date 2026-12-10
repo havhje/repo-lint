@@ -16,7 +16,7 @@ from repo_lint.data_models import (
     ToolDiffResult,
     ToolExecutionError,
 )
-from repo_lint.entry_points.hook_output_stream import silence_process_stdout, write_utf8
+from repo_lint.entry_points.hook_output_stream import write_utf8_or_silence
 from repo_lint.lint_rules import ALL_RULES
 from repo_lint.lint_run import (
     compute_diff_scope,
@@ -275,15 +275,6 @@ def _parse_hook_args(argv: Sequence[str]) -> tuple[str, list[str], bool, bool, b
     return mode, rest, check_ruff, check_ty, include_advice
 
 
-def _deliver(stream: TextIO, text: str, *, is_process_stdout: bool) -> None:
-    """Write `text` as UTF-8; a stream that cannot take it is given up on without noise."""
-    try:
-        write_utf8(stream, text)
-    except Exception:
-        if is_process_stdout:
-            silence_process_stdout()
-
-
 def run_hook(
     argv: Sequence[str],
     *,
@@ -310,7 +301,7 @@ def run_hook(
                 include_advice=include_advice,
             )
             if reason:
-                _deliver(out_stream, f"{reason}\n", is_process_stdout=stdout is None)
+                write_utf8_or_silence(out_stream, f"{reason}\n", is_process_stdout=stdout is None)
                 return 2
             return 0
 
@@ -336,7 +327,7 @@ def run_hook(
         )
         if reason:
             answer = json.dumps(format_hook_output(mode, reason))
-            _deliver(out_stream, f"{answer}\n", is_process_stdout=stdout is None)
+            write_utf8_or_silence(out_stream, f"{answer}\n", is_process_stdout=stdout is None)
         return 0
     except Exception:
         return 0

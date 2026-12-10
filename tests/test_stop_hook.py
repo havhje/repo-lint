@@ -577,3 +577,45 @@ def test_a_stream_that_refuses_writes_keeps_the_exit_code(tmp_path: Path) -> Non
         )
         == 0
     )
+
+
+def _close_stdout() -> None:
+    os.close(1)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="needs POSIX pipes and file descriptors")
+@pytest.mark.parametrize("stdout_state", ["pipe_without_reader", "closed"])
+@pytest.mark.parametrize(("mode", "expected_code"), [("claude", 0), ("check", 2)])
+def test_stdout_nobody_can_read_keeps_the_exit_code_without_noise(
+    tmp_path: Path, stdout_state: str, mode: str, expected_code: int
+) -> None:
+    repo = _repo_with_non_ascii_finding(tmp_path)
+    args = ["check", str(repo)] if mode == "check" else [mode]
+    command = [sys.executable, "-m", "repo_lint.entry_points.agent_stop_hook", *args, *LINT_ONLY]
+    payload = json.dumps(_stop_payload(mode, repo))
+
+    if stdout_state == "closed":
+        proc = subprocess.run(
+            command,
+            input=payload,
+            stderr=subprocess.PIPE,
+            text=True,
+            check=False,
+            preexec_fn=_close_stdout,
+        )
+    else:
+        read_end, write_end = os.pipe()
+        os.close(read_end)
+        try:
+            proc = subprocess.run(
+                command,
+                input=payload,
+                stdout=write_end,
+                stderr=subprocess.PIPE,
+                text=True,
+                check=False,
+            )
+        finally:
+            os.close(write_end)
+
+    assert (proc.returncode, proc.stderr) == (expected_code, "")

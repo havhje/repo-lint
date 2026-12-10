@@ -21,7 +21,7 @@ from repo_lint.entry_points.agent_stop_hook import (
     run_hook,
 )
 from repo_lint.entry_points.command_line import render_structure_map
-from repo_lint.entry_points.hook_output_stream import silence_process_stdout, write_utf8
+from repo_lint.entry_points.hook_output_stream import write_utf8_or_silence
 
 SESSION_START_FLAG = "--session-start"
 MAX_CHARS_FLAG = "--max-chars"
@@ -217,7 +217,7 @@ def run_session_start_hook(
             target_cwd = Path(rest[0]) if rest else Path(os.getcwd())
             context = build_session_start_context(target_cwd, max_chars=max_chars)
             if context:
-                write_utf8(out_stream, f"{context}\n")
+                write_utf8_or_silence(out_stream, f"{context}\n", is_process_stdout=stdout is None)
             return 0
 
         if mode not in JSON_HARNESSES:
@@ -234,11 +234,10 @@ def run_session_start_hook(
         target_cwd = _session_cwd(mode, payload, Path(os.getcwd()))
         context = build_session_start_context(target_cwd, max_chars=max_chars)
         if context:
-            write_utf8(out_stream, f"{json.dumps(format_session_start_output(mode, context))}\n")
+            answer = json.dumps(format_session_start_output(mode, context))
+            write_utf8_or_silence(out_stream, f"{answer}\n", is_process_stdout=stdout is None)
         return 0
     except Exception:
-        if stdout is None:
-            silence_process_stdout()
         return 0
 
 

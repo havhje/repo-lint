@@ -443,6 +443,7 @@ repo-lint init
 | New findings are advice only | Silent, exit `0`. With `--include-advice`: advice returned to the agent, marked as optional |
 | Agent is already continuing because of a stop hook, or the turn was cancelled or errored | Silent, exit `0` (no loops) |
 | Malformed stdin, invalid `structure.toml`, missing Ruff/`ty`, or any internal error | Silent, exit `0` (fails open) |
+| Stdout cannot be written (closed, full, or a pipe nobody reads) | Nothing printed, exit code unchanged: `check` still exits `2` on findings, harness modes exit `0` |
 
 Install `repo-lint` once so the command is on `PATH` (`uv tool install`; the hook ships in releases after `v0.1.1`), then register it per harness. Pass `--no-ruff` and/or `--no-ty` to skip those checks, and `--include-advice` to hand back advice findings as well as errors (for example `repo-lint-hook claude --include-advice`).
 
