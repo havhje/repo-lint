@@ -36,7 +36,7 @@ purpose = "How a lint gets started: the repo-lint command line and the agent end
 purpose = "One lint run: select and run rules, format the report, filter to changed lines, and run ruff/ty on the diff."
 
 [dirs."src/repo_lint/lint_rules"]
-purpose = "The individual rule implementations and rule registry for RL001 through RL007."
+purpose = "The individual rule implementations and rule registry for RL001 through RL007, plus the unit import graph RL005 builds."
 file_pattern = "^[a-z0-9]+(_[a-z0-9]+)+_rule\\.py$"
 
 [dirs."src/repo_lint/repo_config"]
