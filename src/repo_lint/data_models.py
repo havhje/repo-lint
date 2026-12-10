@@ -227,3 +227,20 @@ class LintResult:
         if self.ty_diff is not None:
             payload["ty_diff"] = self.ty_diff.to_dict()
         return payload
+
+
+@dataclass(frozen=True)
+class UnitImportEdge:
+    """Imports from one unit to another; `count` is the number of import statements."""
+
+    source: str
+    target: str
+    count: int
+
+
+@dataclass(frozen=True)
+class UnitImportGraph:
+    """The units RL005 sees and the imports between them, both in sorted order."""
+
+    units: tuple[str, ...] = ()
+    edges: tuple[UnitImportEdge, ...] = ()
