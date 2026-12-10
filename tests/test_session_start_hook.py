@@ -558,3 +558,95 @@ def test_console_script_target_serves_both_events(tmp_path: Path) -> None:
 
     assert (proc.returncode, proc.stderr) == (0, "")
     _assert_is_short_map(_context_text("claude", proc.stdout))
+
+
+def _repo_with_backlog(tmp_path: Path) -> Path:
+    """A committed, governed repo with one error and one advice finding already in it."""
+    return _make_repo(
+        tmp_path,
+        {
+            **GOVERNED_FILES,
+            "src/app/core_logic/order_parser.py": "import os  # noqa\n# result = load(path)\n",
+        },
+    )
+
+
+@pytest.mark.parametrize("harness", JSON_HARNESSES)
+def test_findings_already_in_the_repo_follow_the_map(tmp_path: Path, harness: str) -> None:
+    repo = _repo_with_backlog(tmp_path)
+
+    code, output, err = _run([harness, START], _start_payload(harness, repo))
+
+    assert (code, err) == (0, "")
+    text = _context_text(harness, output)
+    _assert_is_short_map(text)
+    backlog = text[text.index("Findings already in this repository (repo-lint)") :].splitlines()
+    assert "1 error(s), 1 advice" in backlog[0]
+    assert "do not stop your work" in backlog[0]
+    assert "`repo-lint --all` shows the fix for each." in backlog[0]
+    assert backlog[2].startswith("  RL004  src/app/core_logic/order_parser.py:1  ")
+    assert backlog[3].startswith("  RL004  src/app/core_logic/order_parser.py:2 (advice)  ")
+    assert len(backlog) == 4
+
+
+def test_a_repo_without_findings_gets_the_map_only(tmp_path: Path) -> None:
+    repo = _governed_repo(tmp_path)
+
+    _, output, _ = _run(["check", str(repo), START], raw_stdin="")
+
+    assert "Findings already" not in output
+
+
+def test_no_backlog_flag_leaves_the_findings_out(tmp_path: Path) -> None:
+    repo = _repo_with_backlog(tmp_path)
+
+    _, output, _ = _run(["check", str(repo), START, "--no-backlog"], raw_stdin="")
+
+    _assert_is_short_map(output)
+    assert "Findings already" not in output
+
+
+def test_backlog_commands_name_the_root_when_started_in_a_subdirectory(tmp_path: Path) -> None:
+    repo = _repo_with_backlog(tmp_path)
+
+    _, output, _ = _run(["check", str(repo / "src" / "app"), START], raw_stdin="")
+
+    assert "`repo-lint --all --root ../..` shows the fix for each." in output
+
+
+def test_a_long_backlog_is_cut_at_a_whole_finding_and_says_how_many_are_left(
+    tmp_path: Path,
+) -> None:
+    files = {f"src/app/core_logic/part_{n:03}.py": "import os  # noqa\n" for n in range(60)}
+    toml = STRUCTURE_TOML + "\n[defaults]\nmax_files_per_code_dir = 100\n"
+    repo = _make_repo(tmp_path, {**GOVERNED_FILES, **files, "structure.toml": toml})
+
+    _, output, _ = _run(["check", str(repo), START], raw_stdin="")
+
+    backlog = output[output.index("Findings already in this repository") :].rstrip("\n")
+    assert "60 error(s)" in backlog.splitlines()[0]
+    assert len(backlog) <= 4000 + 80
+    shown = [line for line in backlog.splitlines() if line.startswith("  RL004  ")]
+    assert 0 < len(shown) < 60
+    assert backlog.splitlines()[-1] == (
+        f"  ... and {60 - len(shown)} more; run `repo-lint --all` to see all of them"
+    )
+
+
+def test_the_map_still_arrives_when_the_rules_cannot_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from repo_lint.data_models import ToolExecutionError
+    from repo_lint.entry_points import session_backlog_report
+
+    def _fail(*_args: object, **_kwargs: object) -> list[object]:
+        raise ToolExecutionError("git is not available")
+
+    monkeypatch.setattr(session_backlog_report, "run_rules", _fail)
+    repo = _repo_with_backlog(tmp_path)
+
+    code, output, _ = _run(["check", str(repo), START], raw_stdin="")
+
+    assert code == 0
+    _assert_is_short_map(output)
+    assert "Findings already" not in output

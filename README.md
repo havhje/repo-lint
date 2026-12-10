@@ -13,7 +13,7 @@ Fast-growing Python repositories tend to drift toward flat directories, vague **
 - **Diff ratchet (`--diff`)**: Evaluates changes against `git merge-base <git-ref> HEAD` (with `--no-renames`) so legacy repositories can enforce rules on newly added or modified files and lines from day one, alongside optional Ruff and `ty` diff checks.
 - **Starter template (`repo-lint init`)**: Idempotently scaffolds a compliant baseline repository (`pyproject.toml`, `structure.toml`, `GLOSSARY.md`, `AGENTS.md`, `CLAUDE.md` symlink, `src/<pkg>/`, `tests/`, `.github/workflows/ci.yml`) without overwriting existing files.
 - **Cross-harness stop hook (`repo-lint-hook`)**: Runs the diff ratchet with Ruff and `ty` diff checks on uncommitted changes when a coding agent ends its turn in Claude Code, Codex, Antigravity, or Pi. Silent outside repositories with a `structure.toml`, and fails open on unexpected errors.
-- **Session-start hook (`repo-lint-hook ... --session-start`)**: Hands the agent the short structure map when a session starts, so it sees where files belong before it writes any. Capped in size, silent outside repositories with a `structure.toml`, and fails open.
+- **Session-start hook (`repo-lint-hook ... --session-start`)**: Hands the agent the short structure map when a session starts, so it sees where files belong before it writes any, followed by the findings already in the repository. Capped in size, silent outside repositories with a `structure.toml`, and fails open.
 
 ## Installation
 
@@ -536,11 +536,18 @@ The flag needs the release after `v0.2.0`. An older `repo-lint-hook` does not kn
 | The text is longer than the cap | Cut at a line end; a last line says the map was shortened and names `repo-lint --map --short` |
 | The `structure.toml` is above the working directory | The commands named in the text carry `--root <path>`, so they work from where the agent stands |
 | The `structure.toml` declares no folders | Prints nothing, exit `0` |
+| `repo-lint --all` has findings | The findings follow the map, see [Findings already in the repository](#findings-already-in-the-repository) |
 | Malformed stdin, invalid `structure.toml`, or any internal error | Prints nothing, exit `0` (fails open) |
 
 `--max-chars N` sets the cap on the text the agent gets (the leading line, the map, and the closing line when cut). Both `--max-chars 4000` and `--max-chars=4000` work. The default is `4000` characters, about a thousand tokens; raise it for a repository whose short map is longer and worth the room, within what the harness takes: Claude Code replaces `additionalContext` above 10,000 characters with a file path and a 2,000-character preview, and Codex limits added context to about 2,500 tokens unless `additionalContextLimit` is set on the handler. `N` must be a whole number above `0`: check mode prints `Error: ...` on `stderr` and exits `2` otherwise, the harness modes print nothing and exit `0`.
 
-Cost: the folder tree is cheap, but the unit-import lines need every Python file read, which takes several seconds in a repository with thousands of files, and the harness waits for the hook before the first prompt goes out. When the tree alone fills the cap, the unit imports are not built at all. The snippets below set a 30 second timeout; a hook that runs out of time adds nothing, so in a very large repository lower `--max-chars` or raise the timeout.
+### Findings already in the repository
+
+The stop hook hands back only new findings in the lines a change touches, so an agent would never learn about the findings that were there before its session. The session-start hook therefore adds them after the map: every finding `repo-lint --all` reports, one per line with rule, `path:line` and what is wrong, errors first, then advice marked `(advice)`. A leading line gives the totals, says that these findings do not stop the agent's work, and names `repo-lint --all` for the fixes. Ruff and `ty` are not run here.
+
+The list has its own cap of 4000 characters, apart from `--max-chars`; when it is longer it is cut at a whole finding and a last line says how many were left out. A repository without findings gets the map only. `--no-backlog` leaves the list out. If the rules cannot be run, the map still arrives without it.
+
+Cost: the folder tree is cheap. The list of findings needs one full `repo-lint --all` run, and the unit-import lines need every Python file read; each takes several seconds in a repository with thousands of files, and the harness waits for the hook before the first prompt goes out. When the tree alone fills the cap, the unit imports are not built at all. The snippets below set a 30 second timeout; a hook that runs out of time adds nothing, so in a very large repository lower `--max-chars` or raise the timeout.
 
 | Harness | Command | Where | Response |
 |---|---|---|---|

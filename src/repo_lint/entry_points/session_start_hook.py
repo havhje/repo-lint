@@ -1,7 +1,8 @@
 """Console-script dispatcher for `repo-lint-hook`, and the session-start event.
 
-`main` serves both hook events: with `--session-start` it prints the short structure map for
-the agent's context; without it, it hands the arguments to the stop hook unchanged.
+`main` serves both hook events: with `--session-start` it prints the short structure map and
+the findings already in the repository for the agent's context; without it, it hands the
+arguments to the stop hook unchanged.
 """
 
 from __future__ import annotations
@@ -22,9 +23,11 @@ from repo_lint.entry_points.agent_stop_hook import (
 )
 from repo_lint.entry_points.command_line import render_structure_map
 from repo_lint.entry_points.hook_output_stream import write_utf8_or_silence
+from repo_lint.entry_points.session_backlog_report import build_backlog_report
 
 SESSION_START_FLAG = "--session-start"
 MAX_CHARS_FLAG = "--max-chars"
+NO_BACKLOG_FLAG = "--no-backlog"
 DEFAULT_MAX_CHARS = 4000
 PLAIN_MODE = "check"
 MAX_RELATIVE_ROOT_LEVELS = 3
@@ -150,22 +153,41 @@ def cap_at_line_boundary(text: str, max_chars: int, *, full_map_command: str) ->
     return "\n".join([*kept, notice])
 
 
-def build_session_start_context(cwd: Path, *, max_chars: int = DEFAULT_MAX_CHARS) -> str | None:
-    """Return the framed, capped short map for the repo governing `cwd`, or None without one.
+def build_session_start_context(
+    cwd: Path,
+    *,
+    max_chars: int = DEFAULT_MAX_CHARS,
+    with_backlog: bool = True,
+) -> str | None:
+    """Return the session-start text for the repo governing `cwd`, or None without one.
 
-    The map comes from the nearest `structure.toml` walking up from `cwd`, not past the git
-    root; a `structure.toml` that declares no folders gives None too. The folder tree is
-    rendered first, and the unit imports (which need every Python file read) only when the
-    tree leaves room under `max_chars`. Raises `ConfigError` when the file cannot be used.
+    The text is the framed, capped short map, then with `with_backlog` the findings already
+    in the repository (see `build_backlog_report`), which have their own size cap. The map
+    comes from the nearest `structure.toml` walking up from `cwd`, not past the git root; a
+    `structure.toml` that declares no folders gives None. Raises `ConfigError` when the
+    file cannot be used.
     """
     root = find_governed_root(cwd)
     if root is None:
         return None
+    root_option = _root_option(root, cwd)
+    short_map = _short_map_context(root, root_option, max_chars)
+    if short_map is None:
+        return None
+    backlog = build_backlog_report(root, root_option) if with_backlog else None
+    return short_map if backlog is None else f"{short_map}\n\n{backlog}"
+
+
+def _short_map_context(root: Path, root_option: str, max_chars: int) -> str | None:
+    """Return the framed short map within `max_chars`, or None when no folders are declared.
+
+    The folder tree is rendered first, and the unit imports (which need every Python file
+    read) only when the tree leaves room under `max_chars`.
+    """
     tree = render_structure_map(root, short=True, with_units=False).strip("\n")
     if not tree.strip():
         return None
 
-    root_option = _root_option(root, cwd)
     full_map_command = f"repo-lint --map --short{root_option}"
     tree_framing = _framing_line(root_option, with_units=False)
     tree_only = f"{tree_framing}\n\n{tree}"
@@ -197,7 +219,9 @@ def run_session_start_hook(
     stdout: TextIO | None = None,
     stderr: TextIO | None = None,
 ) -> int:
-    """Print the short map for a session start; fails open (exit 0) on any unexpected error.
+    """Print the short map and the backlog for a session start; fails open (exit 0) on any error.
+
+    `--no-backlog` leaves the findings already in the repository out.
 
     Only the plain `check` mode reports an unusable `--max-chars` (exit 2); harness modes stay
     silent so a wrong hook registration never disturbs a session.
@@ -207,6 +231,7 @@ def run_session_start_hook(
         out_stream = stdout if stdout is not None else sys.stdout
         err_stream = stderr if stderr is not None else sys.stderr
         mode, rest, raw_max, has_max = _parse_session_start_args(argv)
+        with_backlog = NO_BACKLOG_FLAG not in argv
 
         if mode == PLAIN_MODE:
             try:
@@ -215,7 +240,9 @@ def run_session_start_hook(
                 err_stream.write(f"Error: {exc}\n")
                 return 2
             target_cwd = Path(rest[0]) if rest else Path(os.getcwd())
-            context = build_session_start_context(target_cwd, max_chars=max_chars)
+            context = build_session_start_context(
+                target_cwd, max_chars=max_chars, with_backlog=with_backlog
+            )
             if context:
                 write_utf8_or_silence(out_stream, f"{context}\n", is_process_stdout=stdout is None)
             return 0
@@ -232,7 +259,9 @@ def run_session_start_hook(
             return 0
 
         target_cwd = _session_cwd(mode, payload, Path(os.getcwd()))
-        context = build_session_start_context(target_cwd, max_chars=max_chars)
+        context = build_session_start_context(
+            target_cwd, max_chars=max_chars, with_backlog=with_backlog
+        )
         if context:
             answer = json.dumps(format_session_start_output(mode, context))
             write_utf8_or_silence(out_stream, f"{answer}\n", is_process_stdout=stdout is None)
