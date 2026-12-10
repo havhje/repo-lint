@@ -349,7 +349,7 @@ def test_diagnostic_and_result_serialization(tmp_path: Path) -> None:
         "level": "error",
     }
     with pytest.raises(AttributeError):
-        diag.line = 99  # type: ignore[misc]
+        diag.line = 99  # ty: ignore[invalid-assignment]
 
     clean_result = LintResult(
         mode="all",
