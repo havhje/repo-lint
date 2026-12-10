@@ -73,7 +73,7 @@ repo-lint init [--root PATH] [--package-name NAME] [--dry-run] [--profile python
 
 | Rule | Title | What it checks |
 |---|---|---|
-| `RL001` | Structure specification, router boundaries, and anti-flatness cap | Flags unauthorized top-level directories outside `[roots].allowed`, loose files or unauthorized subdirectories inside **router directories**, missing 1-line `purpose` on governed directories, and implementation directories exceeding the **anti-flatness cap** (`max_files_per_code_dir`, default `10`). Silent no-op when `structure.toml` is absent. |
+| `RL001` | Structure specification, router boundaries, and anti-flatness cap | Flags unauthorized top-level directories outside `[roots].allowed`, loose files or unauthorized subdirectories inside **router directories**, missing 1-line `purpose` on governed directories, implementation directories exceeding the **anti-flatness cap** (`max_files_per_code_dir`, default `10`; the fix offers merging pass-through modules, splitting into a named sub-package, or setting `max_files`), and, when `min_files_per_code_dir` is above its default of `1`, code directories with fewer code files than that minimum and no sub-directory with code (**router directories**, directories that only hold sub-directories, and directories without code files are exempt; the fix offers merging the folder into its parent, moving related modules into it, or setting `min_files`). Under `--diff` the minimum is reported when the change adds or removes code files in or under the folder: an untouched old one-file folder stays quiet, and a touched folder that is still below the minimum is reported. A root that holds a single script needs `min_files = 1`. A minimum above the maximum for the same directory is a configuration error. Silent no-op when `structure.toml` is absent. |
 | `RL002` | Root and package layout hygiene | Flags loose `.py` or `.db` files at repository root (unless listed in `[layout].allow_root_files`) and verifies declared `[layout].package_roots` contain `pyproject.toml`, `src/`, `tests/`, and no loose `.py` files directly inside the package root. |
 | `RL003` | `AGENTS.md` and `CLAUDE.md` parity | Ensures every `CLAUDE.md` has a sibling `AGENTS.md` and is either a valid symlink to `AGENTS.md` or a regular file containing `@AGENTS.md`. |
 | `RL004` | Python comment hygiene | Tokenizes Python comments (`tokenize.COMMENT`, ignoring strings/docstrings) and flags decorative `# ----`/`# ====`/`# ####` banners, bare `# noqa` without explicit rule codes, and untracked `# HACK`/`# FIXME`/`# TEMPORARY` comments lacking `#<num>` or a URL. |
@@ -141,6 +141,7 @@ layers = ["domain", "app", "infra"]
 # Repository-wide structural defaults
 [defaults]
 max_files_per_code_dir = 10
+min_files_per_code_dir = 1     # 1 = off; 2 flags a code folder that holds a single module
 require_purpose = true
 code_extensions = [".py", ".lua", ".ts", ".js", ".typ", ".sh"]
 
@@ -154,6 +155,7 @@ allowed_subdirs = ["adr", "guides"]
 [dirs."src/my_pkg/adapters"]
 purpose = "External protocol adapters."
 max_files = 6                  # overrides [defaults].max_files_per_code_dir
+min_files = 1                  # overrides [defaults].min_files_per_code_dir
 file_pattern = "^[a-z][a-z0-9_]*_adapter\\.py$"
 subdir_pattern = "^[a-z][a-z0-9_]*$"
 

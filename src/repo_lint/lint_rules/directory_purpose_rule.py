@@ -135,6 +135,39 @@ def check_rl001(root: Path, spec: StructureSpec | None) -> list[Diagnostic]:
     code_extensions_lower = {ext.lower() for ext in spec.code_extensions}
     visited_dirs: set[str] = set()
 
+    def _count_code_files(entries: list[Path], rel: str) -> int:
+        code_count = 0
+        for entry in entries:
+            if not entry.is_file():
+                continue
+            if entry.name.startswith(".") or entry.name == "__init__.py":
+                continue
+            if entry.suffix.lower() not in code_extensions_lower:
+                continue
+            if is_excluded(f"{rel}/{entry.name}", spec):
+                continue
+            code_count += 1
+        return code_count
+
+    def _has_code_sub_directory(entries: list[Path], rel: str) -> bool:
+        for entry in entries:
+            if not entry.is_dir() or entry.name in FLATNESS_EXEMPT_SEGMENTS:
+                continue
+            if is_skipped_dir_name(entry.name, spec):
+                continue
+            child_rel = f"{rel}/{entry.name}"
+            if is_excluded(child_rel, spec):
+                continue
+            try:
+                child_entries = sorted(entry.iterdir(), key=lambda p: p.name)
+            except OSError:
+                continue
+            if _count_code_files(child_entries, child_rel) > 0:
+                return True
+            if _has_code_sub_directory(child_entries, child_rel):
+                return True
+        return False
+
     def _walk_allowed(current_dir: Path, rel: str) -> None:
         if rel in visited_dirs:
             return
@@ -168,17 +201,7 @@ def check_rl001(root: Path, spec: StructureSpec | None) -> list[Diagnostic]:
 
         parts = rel.split("/")
         if not any(seg in FLATNESS_EXEMPT_SEGMENTS for seg in parts):
-            code_count = 0
-            for entry in entries:
-                if not entry.is_file():
-                    continue
-                if entry.name.startswith(".") or entry.name == "__init__.py":
-                    continue
-                if entry.suffix.lower() not in code_extensions_lower:
-                    continue
-                if is_excluded(f"{rel}/{entry.name}", spec):
-                    continue
-                code_count += 1
+            code_count = _count_code_files(entries, rel)
 
             dspec = spec.dirs.get(rel)
             cap = (
@@ -197,8 +220,43 @@ def check_rl001(root: Path, spec: StructureSpec | None) -> list[Diagnostic]:
                             f"files (anti-flatness cap is {cap})."
                         ),
                         fix=(
-                            f"Split cohesive modules in '{rel}' into subpackages or set "
-                            f'max_files in [dirs."{rel}"] in structure.toml.'
+                            f"Merge modules in '{rel}' that only pass calls through, split "
+                            "cohesive modules into a named sub-package with its own purpose in "
+                            f'structure.toml, or set max_files in [dirs."{rel}"] in '
+                            "structure.toml."
+                        ),
+                    )
+                )
+
+            floor = (
+                dspec.min_files
+                if (dspec is not None and dspec.min_files is not None)
+                else spec.min_files_per_code_dir
+            )
+            if (
+                0 < code_count < floor
+                and not _is_router(spec, rel)
+                and not _has_code_sub_directory(entries, rel)
+            ):
+                parent_rel = rel.rpartition("/")[0]
+                merge_fix = (
+                    f"Merge '{rel}' into its parent '{parent_rel}'"
+                    if parent_rel
+                    else f"Merge '{rel}' into another directory"
+                )
+                noun = "file" if code_count == 1 else "files"
+                diagnostics.append(
+                    Diagnostic(
+                        rule="RL001",
+                        path=rel,
+                        line=1,
+                        message=(
+                            f"Too few code files: '{rel}' contains {code_count} direct code "
+                            f"{noun} (minimum is {floor}) and no sub-directory with code."
+                        ),
+                        fix=(
+                            f"{merge_fix}, move related modules into '{rel}', or set "
+                            f'min_files in [dirs."{rel}"] in structure.toml.'
                         ),
                     )
                 )
