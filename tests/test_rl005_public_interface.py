@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from repo_lint.data_models import Diagnostic
+from repo_lint.data_models import Diagnostic, UnitImportGraph
 from repo_lint.entry_points.command_line import main
 from repo_lint.lint_rules import build_unit_import_graph
 from repo_lint.lint_run.rule_runner import run_rules
@@ -641,3 +641,7 @@ def test_export_list_touched_in_an_unknown_way_is_not_readable(tmp_path: Path) -
     )
 
     assert _rl005(tmp_path) == []
+
+
+def test_unit_import_graph_stays_hashable() -> None:
+    assert hash(UnitImportGraph()) == hash(UnitImportGraph(public_names={"pricing": 1}))

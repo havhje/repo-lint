@@ -252,4 +252,4 @@ class UnitImportGraph:
 
     units: tuple[str, ...] = ()
     edges: tuple[UnitImportEdge, ...] = ()
-    public_names: dict[str, int] = field(default_factory=dict)
+    public_names: dict[str, int] = field(default_factory=dict, hash=False)
