@@ -39,6 +39,7 @@ GOVERNED_FILES = {
 
 JSON_HARNESSES = ("claude", "codex", "agy")
 START = "--session-start"
+OFFER = "--offer-init"
 
 
 def _git(repo: Path, *args: str) -> None:
@@ -497,27 +498,124 @@ def test_unknown_or_missing_harness_fails_open(tmp_path: Path, args: list[str]) 
     assert _run(args, _start_payload("claude", repo)) == (0, "", "")
 
 
-def test_invalid_structure_toml_fails_open(tmp_path: Path) -> None:
+@pytest.mark.parametrize("harness", ["claude", "codex"])
+def test_unusable_structure_toml_is_told_to_the_agent_and_the_person(
+    tmp_path: Path, harness: str
+) -> None:
     repo = _governed_repo(tmp_path)
     _write(repo, "structure.toml", "[roots\nallowed = ")
 
-    assert _run(["claude", START], _start_payload("claude", repo)) == (0, "", "")
-    assert _run(["check", str(repo), START], raw_stdin="") == (0, "", "")
+    code, output, errors = _run([harness, START], _start_payload(harness, repo))
+
+    assert (code, errors) == (0, "")
+    data = json.loads(output)
+    assert sorted(data) == ["hookSpecificOutput", "systemMessage"]
+    context = data["hookSpecificOutput"]["additionalContext"]
+    assert context == data["systemMessage"]
+    assert context.startswith("repo-lint is off in ")
+    assert str(repo / "structure.toml") in context
+    assert "repo-lint --all" in context
 
 
-def test_unexpected_internal_error_fails_open(
+def test_unusable_structure_toml_reaches_the_context_in_agy_and_check_mode(
+    tmp_path: Path,
+) -> None:
+    repo = _governed_repo(tmp_path)
+    _write(repo, "structure.toml", "[roots\nallowed = ")
+
+    _, output, _ = _run(["agy", START], _start_payload("agy", repo))
+    assert _context_text("agy", output).startswith("repo-lint is off in ")
+
+    code, output, errors = _run(["check", str(repo), START], raw_stdin="")
+    assert (code, errors) == (0, "")
+    assert output.startswith("repo-lint is off in ")
+
+
+def _boom(*_args: object, **_kwargs: object) -> str:
+    raise RuntimeError("boom")
+
+
+def test_a_crash_in_a_governed_repo_warns_and_exits_0(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     repo = _governed_repo(tmp_path)
-
-    def _boom(*_args: object, **_kwargs: object) -> str:
-        raise RuntimeError("boom")
-
     monkeypatch.setattr(hook, "render_structure_map", _boom)
 
+    for harness in ("claude", "codex"):
+        code, output, errors = _run([harness, START], _start_payload(harness, repo))
+        assert (code, errors) == (0, "")
+        data = json.loads(output)
+        assert list(data) == ["systemMessage"]
+        assert "repo-lint-hook failed" in data["systemMessage"]
+        assert "RuntimeError: boom" in data["systemMessage"]
+
+    _, output, _ = _run(["agy", START], _start_payload("agy", repo))
+    assert "repo-lint-hook failed" in _context_text("agy", output)
+
+    code, output, errors = _run(["check", str(repo), START], raw_stdin="")
+    assert (code, output) == (0, "")
+    assert errors.startswith("Warning: repo-lint-hook failed")
+
+
+def test_a_crash_outside_a_governed_repo_stays_silent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _make_repo(tmp_path, {"notes.md": "notes\n"})
+    monkeypatch.setattr(hook, "find_git_root", _boom)
+
     for harness in JSON_HARNESSES:
-        assert _run([harness, START], _start_payload(harness, repo)) == (0, "", "")
-    assert _run(["check", str(repo), START], raw_stdin="") == (0, "", "")
+        payload = _start_payload(harness, repo)
+        assert _run([harness, START, OFFER], payload) == (0, "", "")
+    assert _run(["check", str(repo), START, OFFER], raw_stdin="") == (0, "", "")
+
+
+@pytest.mark.parametrize("harness", JSON_HARNESSES)
+def test_offer_init_names_the_setup_command_in_a_git_repo_without_repo_lint(
+    tmp_path: Path, harness: str
+) -> None:
+    repo = _make_repo(tmp_path, {"notes.md": "notes\n"})
+
+    code, output, errors = _run([harness, START, OFFER], _start_payload(harness, repo))
+
+    assert (code, errors) == (0, "")
+    text = _context_text(harness, output)
+    assert text.startswith("repo-lint is not set up in this repository")
+    assert str(repo) in text
+    assert "`repo-lint init`" in text
+    assert "`repo-lint init --dry-run`" in text
+
+
+def test_offer_init_names_the_root_when_started_in_a_subdirectory(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path, {"docs/guide/notes.md": "notes\n"})
+
+    _, output, _ = _run(["check", str(repo / "docs" / "guide"), START, OFFER], raw_stdin="")
+
+    assert "`repo-lint init --root ../..`" in output
+    assert "`repo-lint init --dry-run --root ../..`" in output
+
+
+def test_offer_init_is_silent_outside_a_git_repository(tmp_path: Path) -> None:
+    folder = tmp_path / "plain"
+    folder.mkdir()
+
+    assert _run(["claude", START, OFFER], _start_payload("claude", folder)) == (0, "", "")
+    assert _run(["check", str(folder), START, OFFER], raw_stdin="") == (0, "", "")
+
+
+def test_without_offer_init_a_git_repo_without_repo_lint_stays_silent(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path, {"notes.md": "notes\n"})
+
+    assert _run(["claude", START], _start_payload("claude", repo)) == (0, "", "")
+
+
+def test_offer_init_changes_nothing_in_a_governed_repo(tmp_path: Path) -> None:
+    repo = _governed_repo(tmp_path)
+
+    plain = _run(["claude", START], _start_payload("claude", repo))
+    offered = _run(["claude", START, OFFER], _start_payload("claude", repo))
+
+    assert offered == plain
+    _assert_is_short_map(_context_text("claude", offered[1]))
 
 
 def test_missing_working_directory_fails_open(tmp_path: Path) -> None:
@@ -650,3 +748,7 @@ def test_the_map_still_arrives_when_the_rules_cannot_run(
     assert code == 0
     _assert_is_short_map(output)
     assert "Findings already" not in output
+    last_line = output.strip().splitlines()[-1]
+    assert last_line.startswith("repo-lint could not list the findings already in this repository")
+    assert "git is not available" in last_line
+    assert "`repo-lint --all`" in last_line

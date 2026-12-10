@@ -61,9 +61,9 @@ The idempotent set of baseline repository files (`pyproject.toml`, `structure.to
 _Avoid_: Boilerplate generator, repo cookiecutter.
 
 **Stop hook**:
-The cross-harness `repo-lint-hook` adapter (Track C) that runs the **diff ratchet** (plus Ruff and `ty` diff checks) on uncommitted changes when a coding agent ends its turn in Claude Code, Codex, Antigravity, or Pi, and keeps the agent going once to fix new findings.
+The cross-harness `repo-lint-hook` adapter (Track C) that runs the **diff ratchet** (plus Ruff and `ty` diff checks) on uncommitted changes when a coding agent ends its turn in Claude Code, Codex, Antigravity, or Pi, and keeps the agent going once to fix new findings. A check that could not run is reported as a warning.
 _Avoid_: Live hook, pre-write hook (it runs once at the end of a turn, not on each file write), pre-commit hook (it fires on agent turns, not git commits).
 
 **Session-start hook**:
-The `repo-lint-hook ... --session-start` mode that prints the short structure map (`repo-lint --map --short`, capped in size) in the shape a coding-agent harness adds to the agent's context when a session starts, so the agent sees where files belong before it writes any. After the map it lists the findings already in the repository, which the **stop hook** never hands back.
+The `repo-lint-hook ... --session-start` mode that prints the short structure map (`repo-lint --map --short`, capped in size) in the shape a coding-agent harness adds to the agent's context when a session starts, so the agent sees where files belong before it writes any. After the map it lists the findings already in the repository, which the **stop hook** never hands back. With `--offer-init` it names `repo-lint init` in a git repository without a `structure.toml`.
 _Avoid_: Map hook, startup hook, pre-write hook.

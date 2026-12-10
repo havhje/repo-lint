@@ -2,7 +2,8 @@
 
 `main` serves both hook events: with `--session-start` it prints the short structure map and
 the findings already in the repository for the agent's context; without it, it hands the
-arguments to the stop hook unchanged.
+arguments to the stop hook unchanged. With `--offer-init` the session-start event also
+speaks in a git repository that has no `structure.toml`, and names `repo-lint init`.
 """
 
 from __future__ import annotations
@@ -16,10 +17,14 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, TextIO
 
+from repo_lint.data_models import ConfigError
 from repo_lint.entry_points.agent_stop_hook import (
     JSON_HARNESSES,
+    WARNING_HARNESSES,
+    crash_warning,
     find_governed_root,
     run_hook,
+    unusable_config_text,
 )
 from repo_lint.entry_points.command_line import render_structure_map
 from repo_lint.entry_points.hook_output_stream import write_utf8_or_silence
@@ -28,6 +33,7 @@ from repo_lint.entry_points.session_backlog_report import build_backlog_report
 SESSION_START_FLAG = "--session-start"
 MAX_CHARS_FLAG = "--max-chars"
 NO_BACKLOG_FLAG = "--no-backlog"
+OFFER_INIT_FLAG = "--offer-init"
 DEFAULT_MAX_CHARS = 4000
 PLAIN_MODE = "check"
 MAX_RELATIVE_ROOT_LEVELS = 3
@@ -118,6 +124,43 @@ def _root_option(root: Path, cwd: Path) -> str:
     return f" --root {shlex.quote(shown)}"
 
 
+def find_git_root(start: Path) -> Path | None:
+    """Walk upward from `start` to the folder that holds `.git`, or None outside a repository."""
+    try:
+        current = start.expanduser().resolve()
+    except OSError:
+        return None
+    while not current.exists():
+        if current.parent == current:
+            return None
+        current = current.parent
+    if current.is_file():
+        current = current.parent
+    while True:
+        if (current / ".git").exists():
+            return current
+        if current.parent == current:
+            return None
+        current = current.parent
+
+
+def _init_offer(cwd: Path) -> str | None:
+    """Return the text that offers `repo-lint init` in a git repository without repo-lint."""
+    git_root = find_git_root(cwd)
+    if git_root is None:
+        return None
+    root_option = _root_option(git_root, cwd)
+    return (
+        f"repo-lint is not set up in this repository: there is no `structure.toml` in "
+        f"{git_root}, so nothing here is checked. If you are creating a new Python project "
+        f"here, run `repo-lint init{root_option}`: it creates the starter files that are "
+        "missing and overwrites nothing. In a repository that already has code, offer it "
+        f"to the user first (`repo-lint init --dry-run{root_option}` lists what it would "
+        "create), and adapt `structure.toml` to the folders that exist. Leave it when this "
+        "is not a Python project or the user does not want repo-lint."
+    )
+
+
 def _framing_line(root_option: str, *, with_units: bool) -> str:
     units = ", then which units import which" if with_units else ""
     return (
@@ -158,8 +201,12 @@ def build_session_start_context(
     *,
     max_chars: int = DEFAULT_MAX_CHARS,
     with_backlog: bool = True,
+    offer_init: bool = False,
 ) -> str | None:
     """Return the session-start text for the repo governing `cwd`, or None without one.
+
+    With `offer_init`, a git repository without a `structure.toml` gets a text that names
+    `repo-lint init` instead of None.
 
     The text is the framed, capped short map, then with `with_backlog` the findings already
     in the repository (see `build_backlog_report`), which have their own size cap. The map
@@ -169,7 +216,7 @@ def build_session_start_context(
     """
     root = find_governed_root(cwd)
     if root is None:
-        return None
+        return _init_offer(cwd) if offer_init else None
     root_option = _root_option(root, cwd)
     short_map = _short_map_context(root, root_option, max_chars)
     if short_map is None:
@@ -205,11 +252,51 @@ def _short_map_context(root: Path, root_option: str, max_chars: int) -> str | No
     )
 
 
-def format_session_start_output(harness: str, context: str) -> dict[str, Any]:
-    """Build the harness-specific JSON response that adds `context` to the agent's context."""
-    if harness == "agy":
-        return {"injectSteps": [{"systemMessage": {"systemMessage": context}}]}
-    return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": context}}
+def format_session_start_output(
+    harness: str, context: str | None, *, warning: str | None = None
+) -> dict[str, Any] | None:
+    """Build the harness-specific JSON response, or None when there is nothing to say.
+
+    `context` is added to the agent's context. `warning` is shown to the person through
+    `systemMessage` in Claude Code and Codex; Antigravity has no such field, so there a
+    warning is added to the context.
+    """
+    if harness not in WARNING_HARNESSES:
+        text = "\n\n".join(part for part in (context, warning) if part)
+        if not text:
+            return None
+        return {"injectSteps": [{"systemMessage": {"systemMessage": text}}]}
+
+    output: dict[str, Any] = {}
+    if context:
+        output["hookSpecificOutput"] = {
+            "hookEventName": "SessionStart",
+            "additionalContext": context,
+        }
+    if warning:
+        output["systemMessage"] = warning
+    return output or None
+
+
+def _context_or_config_notice(
+    cwd: Path, *, max_chars: int, with_backlog: bool, offer_init: bool
+) -> tuple[str | None, str | None]:
+    """Return the session-start text and a warning for the person.
+
+    An unusable `structure.toml` gives the same text as both: the agent is told so it can
+    fix the file, and the person is warned that nothing is checked.
+    """
+    try:
+        context = build_session_start_context(
+            cwd, max_chars=max_chars, with_backlog=with_backlog, offer_init=offer_init
+        )
+    except ConfigError as exc:
+        root = find_governed_root(cwd)
+        if root is None:
+            return None, None
+        notice = unusable_config_text(root, exc)
+        return notice, notice
+    return context, None
 
 
 def run_session_start_hook(
@@ -219,19 +306,27 @@ def run_session_start_hook(
     stdout: TextIO | None = None,
     stderr: TextIO | None = None,
 ) -> int:
-    """Print the short map and the backlog for a session start; fails open (exit 0) on any error.
+    """Print the short map and the backlog for a session start; always exits 0 on a failure.
 
-    `--no-backlog` leaves the findings already in the repository out.
+    `--no-backlog` leaves the findings already in the repository out. `--offer-init` names
+    `repo-lint init` in a git repository that has no `structure.toml`.
+
+    In a repository with a `structure.toml`, an unusable file or a failure of the hook itself
+    is said: in the agent's context and as a warning to the person. Elsewhere the hook is
+    silent.
 
     Only the plain `check` mode reports an unusable `--max-chars` (exit 2); harness modes stay
     silent so a wrong hook registration never disturbs a session.
     """
+    in_stream = stdin if stdin is not None else sys.stdin
+    out_stream = stdout if stdout is not None else sys.stdout
+    err_stream = stderr if stderr is not None else sys.stderr
+    mode = ""
+    target_cwd: Path | None = None
     try:
-        in_stream = stdin if stdin is not None else sys.stdin
-        out_stream = stdout if stdout is not None else sys.stdout
-        err_stream = stderr if stderr is not None else sys.stderr
         mode, rest, raw_max, has_max = _parse_session_start_args(argv)
         with_backlog = NO_BACKLOG_FLAG not in argv
+        offer_init = OFFER_INIT_FLAG in argv
 
         if mode == PLAIN_MODE:
             try:
@@ -240,8 +335,8 @@ def run_session_start_hook(
                 err_stream.write(f"Error: {exc}\n")
                 return 2
             target_cwd = Path(rest[0]) if rest else Path(os.getcwd())
-            context = build_session_start_context(
-                target_cwd, max_chars=max_chars, with_backlog=with_backlog
+            context, _warning = _context_or_config_notice(
+                target_cwd, max_chars=max_chars, with_backlog=with_backlog, offer_init=offer_init
             )
             if context:
                 write_utf8_or_silence(out_stream, f"{context}\n", is_process_stdout=stdout is None)
@@ -259,15 +354,44 @@ def run_session_start_hook(
             return 0
 
         target_cwd = _session_cwd(mode, payload, Path(os.getcwd()))
-        context = build_session_start_context(
-            target_cwd, max_chars=max_chars, with_backlog=with_backlog
+        context, warning = _context_or_config_notice(
+            target_cwd, max_chars=max_chars, with_backlog=with_backlog, offer_init=offer_init
         )
-        if context:
-            answer = json.dumps(format_session_start_output(mode, context))
-            write_utf8_or_silence(out_stream, f"{answer}\n", is_process_stdout=stdout is None)
+        output = format_session_start_output(mode, context, warning=warning)
+        if output is not None:
+            write_utf8_or_silence(
+                out_stream, f"{json.dumps(output)}\n", is_process_stdout=stdout is None
+            )
         return 0
+    except Exception as exc:
+        _report_crash(mode, target_cwd, exc, out_stream, err_stream, stdout is None)
+        return 0
+
+
+def _report_crash(
+    mode: str,
+    target_cwd: Path | None,
+    error: BaseException,
+    out_stream: TextIO,
+    err_stream: TextIO,
+    is_process_stdout: bool,
+) -> None:
+    """Warn that the hook failed, when it failed inside a repository with a `structure.toml`."""
+    try:
+        root = find_governed_root(target_cwd) if target_cwd is not None else None
+        if root is None:
+            return
+        text = crash_warning(root, error)
+        if mode == PLAIN_MODE:
+            write_utf8_or_silence(err_stream, f"Warning: {text}\n", is_process_stdout=False)
+            return
+        output = format_session_start_output(mode, None, warning=text)
+        if output is not None:
+            write_utf8_or_silence(
+                out_stream, f"{json.dumps(output)}\n", is_process_stdout=is_process_stdout
+            )
     except Exception:
-        return 0
+        return
 
 
 def run_repo_lint_hook(
@@ -280,7 +404,7 @@ def run_repo_lint_hook(
     """Run `repo-lint-hook`: the session-start event with `--session-start`, else the stop hook."""
     if SESSION_START_FLAG in argv:
         return run_session_start_hook(argv, stdin=stdin, stdout=stdout, stderr=stderr)
-    return run_hook(argv, stdin=stdin, stdout=stdout)
+    return run_hook(argv, stdin=stdin, stdout=stdout, stderr=stderr)
 
 
 def main(argv: Sequence[str] | None = None) -> int:

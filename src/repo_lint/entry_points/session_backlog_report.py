@@ -42,22 +42,27 @@ def build_backlog_report(
 ) -> str | None:
     """Return the findings `repo-lint --all` reports for `root`, one per line, or None.
 
-    None means there are no findings, or the rules could not be run. Errors come first,
+    None means there are no findings. When the rules cannot be run, one line says so in
+    place of the list. Errors come first,
     then advice. The list is cut to whole lines within `max_chars`, and a closing line then
     says how many findings were left out. `root_option` is the ` --root ...` text the
     `repo-lint` commands named in the report need when run from the session's directory.
     """
+    all_command = f"repo-lint --all{root_option}"
     try:
         spec = load_structure_spec(root)
         if spec is None:
             return None
         findings = run_rules(root, ALL_RULES, spec=spec)
-    except (ConfigError, ToolExecutionError):
-        return None
+    except (ConfigError, ToolExecutionError) as exc:
+        detail = " ".join(str(exc).split())[:MAX_MESSAGE_CHARS]
+        return (
+            "repo-lint could not list the findings already in this repository: "
+            f"{detail}. Run `{all_command}` to see the error."
+        )
     if not findings:
         return None
 
-    all_command = f"repo-lint --all{root_option}"
     header = (
         f"Findings already in this repository (repo-lint): {_count_text(findings)}. They "
         "were here before this session and do not stop your work: the stop hook hands back "

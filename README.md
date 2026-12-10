@@ -12,8 +12,8 @@ Fast-growing Python repositories tend to drift toward flat directories, vague **
 - **Actionable diagnostics (`RL001`–`RL008`)**: Every **diagnostic** reports a stable rule ID, repository-relative `path:line`, clear explanation, and exact remediation target.
 - **Diff ratchet (`--diff`)**: Evaluates changes against `git merge-base <git-ref> HEAD` (with `--no-renames`) so legacy repositories can enforce rules on newly added or modified files and lines from day one, alongside optional Ruff and `ty` diff checks.
 - **Starter template (`repo-lint init`)**: Idempotently scaffolds a compliant baseline repository (`pyproject.toml`, `structure.toml`, `GLOSSARY.md`, `AGENTS.md`, `CLAUDE.md` symlink, `src/<pkg>/`, `tests/`, `.github/workflows/ci.yml`) without overwriting existing files.
-- **Cross-harness stop hook (`repo-lint-hook`)**: Runs the diff ratchet with Ruff and `ty` diff checks on uncommitted changes when a coding agent ends its turn in Claude Code, Codex, Antigravity, or Pi. Silent outside repositories with a `structure.toml`, and fails open on unexpected errors.
-- **Session-start hook (`repo-lint-hook ... --session-start`)**: Hands the agent the short structure map when a session starts, so it sees where files belong before it writes any, followed by the findings already in the repository. Capped in size, silent outside repositories with a `structure.toml`, and fails open.
+- **Cross-harness stop hook (`repo-lint-hook`)**: Runs the diff ratchet with Ruff and `ty` diff checks on uncommitted changes when a coding agent ends its turn in Claude Code, Codex, Antigravity, or Pi. Silent outside repositories with a `structure.toml`. Inside one, a check that could not run is reported as a warning and never holds the agent back.
+- **Session-start hook (`repo-lint-hook ... --session-start`)**: Hands the agent the short structure map when a session starts, so it sees where files belong before it writes any, followed by the findings already in the repository. Capped in size and silent outside repositories with a `structure.toml`; with `--offer-init` it names `repo-lint init` in a git repository that has none.
 
 ## Installation
 
@@ -446,8 +446,24 @@ repo-lint init
 | New `RL001`–`RL008`, Ruff, or `ty` findings on changed files/lines | Findings returned to the agent |
 | New findings are advice only | Advice returned to the agent, marked as optional. Silent, exit `0`, when all of it was handed back before, or with `--no-advice` |
 | Agent is already continuing because of a stop hook, or the turn was cancelled or errored | Silent, exit `0` (no loops) |
-| Malformed stdin, invalid `structure.toml`, missing Ruff/`ty`, or any internal error | Silent, exit `0` (fails open) |
+| `structure.toml` cannot be used, and the uncommitted changes touch it | Handed back to the agent like a finding, with the error |
+| `structure.toml` cannot be used, and it was already so in the last commit | Warning, exit `0` |
+| Ruff or `ty` could not run (not installed, crashed, unreadable output) | The rules still run; a warning names the tool and the reason, exit `0` |
+| The uncommitted changes cannot be read, the rules cannot run, or the hook itself fails | Warning, exit `0` |
+| Malformed stdin, or an unknown harness name | Silent, exit `0` |
 | Stdout cannot be written (closed, full, or a pipe nobody reads) | Nothing printed, exit code unchanged: `check` still exits `2` on findings, harness modes exit `0` |
+
+### When a check could not run
+
+The hook is silent only where there is nothing to check: outside a repository with a `structure.toml`, or with no uncommitted changes. Inside such a repository, a check that could not run is said, so a broken setup does not look like a clean one. A warning never keeps the agent going and never changes the exit code. The one failure that is handed back to the agent is a `structure.toml` the uncommitted changes made unusable: left alone, that edit would switch every check off.
+
+| Harness | Where a warning goes |
+|---|---|
+| Claude Code, Codex | `systemMessage` in the JSON answer, which the harness shows to the person. With findings it sits next to `decision` and `reason` |
+| Antigravity | Its `Stop` answer has no field for a message to the person. A warning follows the findings in `reason` under `Not checked:`; a warning without findings cannot be shown and is dropped |
+| Pi (`check`) | `Warning: ...` on stderr. The exit code stays `0` without findings, so the extension must read stderr to show it |
+
+`--no-ruff` and `--no-ty` switch a tool off without a warning. What the hook cannot report itself: a command the harness does not find, a hook that runs out of time, and an installed version too old to know a flag.
 
 Install `repo-lint` once so the command is on `PATH` (`uv tool install`; the hook ships in releases after `v0.1.1`), then register it per harness. Pass `--no-ruff` and/or `--no-ty` to skip those checks, and `--no-advice` to hand back errors only (for example `repo-lint-hook claude --no-advice`). The earlier `--include-advice` flag is still accepted and changes nothing.
 
@@ -537,15 +553,31 @@ The flag needs the release after `v0.2.0`. An older `repo-lint-hook` does not kn
 | The `structure.toml` is above the working directory | The commands named in the text carry `--root <path>`, so they work from where the agent stands |
 | The `structure.toml` declares no folders | Prints nothing, exit `0` |
 | `repo-lint --all` has findings | The findings follow the map, see [Findings already in the repository](#findings-already-in-the-repository) |
-| Malformed stdin, invalid `structure.toml`, or any internal error | Prints nothing, exit `0` (fails open) |
+| No `structure.toml`, inside a git repository, with `--offer-init` | A short text that names `repo-lint init`, see [Offering setup](#offering-setup---offer-init) |
+| The `structure.toml` cannot be used | A text that says repo-lint is off and why, in the agent's context and as a warning to the person, exit `0` |
+| The findings already in the repository cannot be listed | The map, then one line that says so |
+| The hook itself fails | Warning, exit `0` |
+| Malformed stdin, or an unknown harness name | Prints nothing, exit `0` |
 
 `--max-chars N` sets the cap on the text the agent gets (the leading line, the map, and the closing line when cut). Both `--max-chars 4000` and `--max-chars=4000` work. The default is `4000` characters, about a thousand tokens; raise it for a repository whose short map is longer and worth the room, within what the harness takes: Claude Code replaces `additionalContext` above 10,000 characters with a file path and a 2,000-character preview, and Codex limits added context to about 2,500 tokens unless `additionalContextLimit` is set on the handler. `N` must be a whole number above `0`: check mode prints `Error: ...` on `stderr` and exits `2` otherwise, the harness modes print nothing and exit `0`.
+
+Warnings go to the person through `systemMessage` in Claude Code and Codex, into the injected step in Antigravity, and to stderr in check mode. A failure outside a repository with a `structure.toml` stays silent.
+
+### Offering setup (`--offer-init`)
+
+Without a `structure.toml` nothing is checked, and nothing says so. With `--offer-init` the session-start hook speaks in every git repository that has none: one short text tells the agent that repo-lint is not set up, to run `repo-lint init` when it is creating a new Python project, and to offer it to the user in a repository that already has code. The hook writes no files itself. Outside a git repository, and without the flag, it stays silent.
+
+```json
+{ "type": "command", "command": "repo-lint-hook claude --session-start --offer-init", "timeout": 30 }
+```
+
+The text is about 600 characters and arrives at every session start in every git repository without a `structure.toml`, also ones that are not Python projects, so the flag is off by default.
 
 ### Findings already in the repository
 
 The stop hook hands back only new findings in the lines a change touches, so an agent would never learn about the findings that were there before its session. The session-start hook therefore adds them after the map: every finding `repo-lint --all` reports, one per line with rule, `path:line` and what is wrong, errors first, then advice marked `(advice)`. A leading line gives the totals, says that these findings do not stop the agent's work, and names `repo-lint --all` for the fixes. Ruff and `ty` are not run here.
 
-The list has its own cap of 4000 characters, apart from `--max-chars`; when it is longer it is cut at a whole finding and a last line says how many were left out. A repository without findings gets the map only. `--no-backlog` leaves the list out. If the rules cannot be run, the map still arrives without it.
+The list has its own cap of 4000 characters, apart from `--max-chars`; when it is longer it is cut at a whole finding and a last line says how many were left out. A repository without findings gets the map only. `--no-backlog` leaves the list out. If the rules cannot be run, the map still arrives, followed by one line that says the findings could not be listed.
 
 Cost: the folder tree is cheap. The list of findings needs one full `repo-lint --all` run, and the unit-import lines need every Python file read; each takes several seconds in a repository with thousands of files, and the harness waits for the hook before the first prompt goes out. When the tree alone fills the cap, the unit imports are not built at all. The snippets below set a 30 second timeout; a hook that runs out of time adds nothing, so in a very large repository lower `--max-chars` or raise the timeout.
 

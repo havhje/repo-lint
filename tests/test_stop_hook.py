@@ -266,30 +266,116 @@ def test_unknown_or_missing_harness_fails_open(tmp_path: Path, args: list[str]) 
     assert _run(args, _stop_payload("claude", repo)) == (0, "")
 
 
-def test_unexpected_internal_error_fails_open(
+def _boom(*_args: object, **_kwargs: object) -> str:
+    raise RuntimeError("boom")
+
+
+def _run_check(args: list[str]) -> tuple[int, str, str]:
+    out = io.StringIO()
+    err = io.StringIO()
+    code = run_hook(args, stdin=io.StringIO(""), stdout=out, stderr=err)
+    return code, out.getvalue(), err.getvalue()
+
+
+@pytest.mark.parametrize("harness", ["claude", "codex"])
+def test_a_crash_in_a_governed_repo_warns_the_person_without_blocking(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, harness: str
+) -> None:
+    repo = _governed_repo(tmp_path)
+    _write(repo, "src/pkg/utils.py", "x = 1\n")
+    monkeypatch.setattr(hook, "evaluate_stop_hook", _boom)
+
+    code, output = _run([harness], _stop_payload(harness, repo))
+
+    assert code == 0
+    data = json.loads(output)
+    assert list(data) == ["systemMessage"]
+    assert "repo-lint-hook failed" in data["systemMessage"]
+    assert "RuntimeError: boom" in data["systemMessage"]
+    assert str(repo) in data["systemMessage"]
+
+
+def test_a_crash_in_check_mode_warns_on_stderr_and_exits_0(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     repo = _governed_repo(tmp_path)
     _write(repo, "src/pkg/utils.py", "x = 1\n")
+    monkeypatch.setattr(hook, "evaluate_stop_hook", _boom)
 
-    def _boom(*_args: object, **_kwargs: object) -> str:
-        raise RuntimeError("boom")
+    code, output, errors = _run_check(["check", str(repo)])
 
+    assert (code, output) == (0, "")
+    assert errors.startswith("Warning: repo-lint-hook failed")
+    assert "RuntimeError: boom" in errors
+
+
+def test_a_crash_cannot_be_shown_in_antigravity_and_stays_silent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _governed_repo(tmp_path)
+    _write(repo, "src/pkg/utils.py", "x = 1\n")
+    monkeypatch.setattr(hook, "evaluate_stop_hook", _boom)
+
+    assert _run(["agy"], _stop_payload("agy", repo)) == (0, "")
+
+
+def test_a_crash_outside_a_governed_repo_stays_silent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _make_repo(tmp_path, {"src/pkg/core.py": "VALUE = 1\n"})
     monkeypatch.setattr(hook, "evaluate_stop_hook", _boom)
 
     assert _run(["claude"], _stop_payload("claude", repo)) == (0, "")
-    assert _run(["check", str(repo)]) == (0, "")
+    assert _run_check(["check", str(repo)]) == (0, "", "")
 
 
-def test_invalid_structure_toml_fails_open(tmp_path: Path) -> None:
+@pytest.mark.parametrize("harness", JSON_HARNESSES)
+def test_structure_toml_broken_by_the_change_is_handed_back(tmp_path: Path, harness: str) -> None:
     repo = _governed_repo(tmp_path)
     _write(repo, "structure.toml", "[roots\nallowed = ")
+
+    code, output = _run([harness, *LINT_ONLY], _stop_payload(harness, repo))
+
+    assert code == 0
+    data = json.loads(output)
+    assert data["decision"] == ("continue" if harness == "agy" else "block")
+    assert "repo-lint is off in " in data["reason"]
+    assert str(repo / "structure.toml") in data["reason"]
+    assert "systemMessage" not in data
+
+
+def test_structure_toml_broken_by_the_change_exits_2_in_check_mode(tmp_path: Path) -> None:
+    repo = _governed_repo(tmp_path)
+    _write(repo, "structure.toml", "[roots\nallowed = ")
+
+    code, output, errors = _run_check(["check", str(repo), *LINT_ONLY])
+
+    assert code == 2
+    assert "repo-lint is off in " in output
+    assert errors == ""
+
+
+def test_structure_toml_that_was_already_broken_warns_without_blocking(tmp_path: Path) -> None:
+    repo = _make_repo(
+        tmp_path,
+        {"structure.toml": "[roots\nallowed = ", "src/pkg/core.py": "VALUE = 1\n"},
+    )
     _write(repo, "src/pkg/utils.py", "x = 1\n")
 
-    assert _run(["claude", *LINT_ONLY], _stop_payload("claude", repo)) == (0, "")
+    code, output = _run(["claude", *LINT_ONLY], _stop_payload("claude", repo))
+
+    assert code == 0
+    data = json.loads(output)
+    assert list(data) == ["systemMessage"]
+    assert "repo-lint is off in " in data["systemMessage"]
+    assert _run(["agy", *LINT_ONLY], _stop_payload("agy", repo)) == (0, "")
+
+    code, output, errors = _run_check(["check", str(repo), *LINT_ONLY])
+    assert (code, output) == (0, "")
+    assert errors.startswith("Warning: repo-lint is off in ")
 
 
-def test_missing_ruff_and_ty_do_not_block_the_stop(
+def test_missing_ruff_and_ty_warn_the_person_without_blocking(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     repo = _governed_repo(tmp_path)
@@ -297,7 +383,72 @@ def test_missing_ruff_and_ty_do_not_block_the_stop(
     monkeypatch.setattr(hook, "run_ruff_diff", _tool_missing)
     monkeypatch.setattr(hook, "run_ty_diff", _tool_missing)
 
-    assert _run(["claude"], _stop_payload("claude", repo)) == (0, "")
+    code, output = _run(["claude"], _stop_payload("claude", repo))
+
+    assert code == 0
+    data = json.loads(output)
+    assert list(data) == ["systemMessage"]
+    ruff_line, ty_line = data["systemMessage"].splitlines()
+    assert ruff_line.startswith("Ruff did not run on the changed files")
+    assert ty_line.startswith("ty did not run on the changed files")
+    assert "tool is not installed" in ruff_line
+
+    assert _run(["agy"], _stop_payload("agy", repo)) == (0, "")
+    code, output, errors = _run_check(["check", str(repo)])
+    assert (code, output) == (0, "")
+    assert "Warning: Ruff did not run" in errors
+
+
+def test_switched_off_tools_are_not_warned_about(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _governed_repo(tmp_path)
+    _write(repo, "src/pkg/parser.py", "import os\n")
+    monkeypatch.setattr(hook, "run_ruff_diff", _tool_missing)
+    monkeypatch.setattr(hook, "run_ty_diff", _tool_missing)
+
+    assert _run(["claude", *LINT_ONLY], _stop_payload("claude", repo)) == (0, "")
+
+
+@pytest.mark.parametrize("harness", JSON_HARNESSES)
+def test_a_tool_that_did_not_run_is_named_next_to_the_findings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, harness: str
+) -> None:
+    repo = _governed_repo(tmp_path)
+    _write(repo, "src/pkg/utils.py", "x = 1\n")
+    monkeypatch.setattr(hook, "run_ruff_diff", _tool_missing)
+
+    code, output = _run([harness, "--no-ty"], _stop_payload(harness, repo))
+
+    assert code == 0
+    data = json.loads(output)
+    assert "src/pkg/utils.py" in data["reason"]
+    if harness == "agy":
+        assert "Not checked:\nRuff did not run" in data["reason"]
+        assert "systemMessage" not in data
+    else:
+        assert "Ruff did not run" not in data["reason"]
+        assert data["systemMessage"].startswith("Ruff did not run")
+
+
+def test_unreadable_changes_warn_the_person_without_blocking(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _governed_repo(tmp_path)
+    _write(repo, "src/pkg/utils.py", "x = 1\n")
+
+    def _fail(*_args: object, **_kwargs: object) -> object:
+        raise hook.ToolExecutionError("git diff failed")
+
+    monkeypatch.setattr(hook, "compute_diff_scope", _fail)
+
+    code, output = _run(["claude", *LINT_ONLY], _stop_payload("claude", repo))
+
+    assert code == 0
+    data = json.loads(output)
+    assert list(data) == ["systemMessage"]
+    assert "could not read the uncommitted changes" in data["systemMessage"]
+    assert "git diff failed" in data["systemMessage"]
 
 
 def _tool_missing(*_args: object, **_kwargs: object) -> hook.ToolDiffResult:
