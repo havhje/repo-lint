@@ -5,6 +5,7 @@ import json
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from typing import TextIO
 
 from repo_lint.data_models import ConfigError, RepoLintError
 from repo_lint.lint_rules import build_unit_import_graph
@@ -135,6 +136,17 @@ def render_structure_map(
     return format_structure_map(spec, graph, short=short)
 
 
+def _print(text: str, stream: TextIO | None = None) -> None:
+    """Print `text`; where the stream's encoding cannot carry it, write it as UTF-8 bytes."""
+    out = stream if stream is not None else sys.stdout
+    try:
+        print(text, file=out)
+    except UnicodeEncodeError:
+        out.flush()
+        out.buffer.write(f"{text}\n".encode("utf-8", errors="surrogateescape"))
+        out.flush()
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI entrypoint for `repo-lint`."""
     parser = build_parser()
@@ -149,7 +161,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 profile=args.profile,
                 dry_run=args.dry_run,
             )
-            print(format_init_result(init_result))
+            _print(format_init_result(init_result))
             return 0
 
         target_root = (args.root or Path.cwd()).resolve()
@@ -157,7 +169,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.show_map:
             if args.check_ruff_diff or args.check_ty_diff:
                 raise ConfigError("--check-ruff-diff and --check-ty-diff require --diff GIT_REF.")
-            print(render_structure_map(target_root, short=args.short, as_json=args.as_json))
+            _print(render_structure_map(target_root, short=args.short, as_json=args.as_json))
             return 0
 
         if args.short:
@@ -173,18 +185,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
 
         for warning in result.warnings:
-            print(f"Warning: {warning}", file=sys.stderr)
+            _print(f"Warning: {warning}", sys.stderr)
 
         if args.as_json:
-            print(format_json(result))
+            _print(format_json(result))
         else:
-            print(format_human(result))
+            _print(format_human(result))
 
         if result.has_errors and not args.report_only:
             return 1
         return 0
     except RepoLintError as exc:
-        print(f"Error: {exc}", file=sys.stderr)
+        _print(f"Error: {exc}", sys.stderr)
         return 2
 
 

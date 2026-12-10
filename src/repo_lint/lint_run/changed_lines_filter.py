@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+import sys
 from collections.abc import Iterable, Sequence
 from dataclasses import replace
 from pathlib import Path
@@ -25,7 +26,9 @@ def _run_git(root: Path, args: Sequence[str]) -> subprocess.CompletedProcess[str
             cmd,
             cwd=root,
             capture_output=True,
-            text=True,
+            # Decode as Python decodes file names, so paths equal those a directory walk returns.
+            encoding=sys.getfilesystemencoding(),
+            errors="surrogateescape",
             check=False,
         )
     except OSError as exc:

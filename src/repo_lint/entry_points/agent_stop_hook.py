@@ -65,7 +65,9 @@ def _run_git(root: Path, args: Sequence[str]) -> subprocess.CompletedProcess[str
             ["git", "-c", "core.quotepath=false", *args],
             cwd=root,
             capture_output=True,
-            text=True,
+            # Decode as Python decodes file names, so paths equal those a directory walk returns.
+            encoding=sys.getfilesystemencoding(),
+            errors="surrogateescape",
             check=False,
         )
     except OSError:

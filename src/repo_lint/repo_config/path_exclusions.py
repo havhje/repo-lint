@@ -3,6 +3,7 @@ from __future__ import annotations
 import fnmatch
 import os
 import subprocess
+import sys
 from dataclasses import replace
 from pathlib import Path
 
@@ -81,7 +82,9 @@ def load_gitignore_exclusions(root: Path) -> tuple[frozenset[str], frozenset[str
 
     ignored_dirs: set[str] = set()
     ignored_files: set[str] = set()
-    for raw_entry in completed.stdout.decode("utf-8", errors="surrogateescape").split("\0"):
+    # Decode the way Python decodes file names, so entries equal the names a walk returns.
+    file_names = completed.stdout.decode(sys.getfilesystemencoding(), errors="surrogateescape")
+    for raw_entry in file_names.split("\0"):
         if not raw_entry:
             continue
         is_dir = raw_entry.endswith("/")

@@ -163,7 +163,8 @@ def run_ruff_diff(
             cmd,
             cwd=root,
             capture_output=True,
-            text=True,
+            encoding=sys.getfilesystemencoding(),
+            errors="surrogateescape",
             check=False,
         )
     except OSError as exc:
@@ -264,7 +265,8 @@ def run_ty_diff(
             cmd,
             cwd=root,
             capture_output=True,
-            text=True,
+            encoding=sys.getfilesystemencoding(),
+            errors="surrogateescape",
             check=False,
         )
     except OSError as exc:
