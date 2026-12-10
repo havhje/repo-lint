@@ -14,6 +14,7 @@ from repo_lint.data_models import (
 )
 from repo_lint.lint_rules.folder_imports_rule import (
     ImportGraph,
+    ImportPlace,
     ModuleFile,
     check_folder_imports,
     group_imports,
@@ -403,9 +404,9 @@ def build_unit_import_graph(root: Path, spec: StructureSpec) -> UnitImportGraph:
 
 
 def _tangled_group_diagnostic(
-    group: list[str], edges: list[tuple[str, str, tuple[str, int]]]
+    group: list[str], edges: list[tuple[str, str, ImportPlace]]
 ) -> Diagnostic:
-    """Return the finding for a group of units whose import circles share an import."""
+    """Return the finding for a group of units whose import circles share a unit or an import."""
     names = join_names(group)
     imports = join_shown_imports(
         [f"{path}:{line} imports {target}" for _, target, (path, line) in edges]
@@ -421,9 +422,10 @@ def _tangled_group_diagnostic(
         ),
         fix=(
             f"Choose an order for {names}, lowest first, and remove each import between "
-            "them where a lower unit imports a higher one, or move the code they share into "
-            "a lower unit that each can import (or set [layers].detect_cycles = false in "
-            "structure.toml)."
+            "them where a lower unit imports a higher one (`repo-lint --map` lists every "
+            "import between the units; record the order in [layers.order] in "
+            "structure.toml), or move the code they share into a lower unit that each can "
+            "import (or set [layers].detect_cycles = false in structure.toml)."
         ),
         also_at=tuple(places[1:]),
     )
@@ -438,7 +440,7 @@ def _check_import_cycles(
     """Return one finding per group of units that import each other in a circle.
 
     A group that is one simple circle keeps the arrow form and names the import to remove.
-    A group with more imports than members holds several circles that share an import, so
+    A group with more imports than members holds several circles that share a unit or an import, so
     its finding lists the members and the imports between them instead.
     """
     graph: ImportGraph = {}
@@ -455,16 +457,16 @@ def _check_import_cycles(
         )
 
     diagnostics: list[Diagnostic] = []
-    tangled_group_of: dict[str, list[str]] = {}
+    tangled_units: set[str] = set()
     for group in loop_groups(graph):
         edges = group_imports(group, graph)
         if len(edges) > len(group):
             diagnostics.append(_tangled_group_diagnostic(group, edges))
-            tangled_group_of.update(dict.fromkeys(group, group))
+            tangled_units.update(group)
 
     while (cycle := _find_cycle(graph)) is not None:
         rel_path, lineno = graph[cycle[0]][cycle[1]]
-        if cycle[0] in tangled_group_of:
+        if cycle[0] in tangled_units:
             # One circle of a group that is already reported as a whole.
             del graph[cycle[0]][cycle[1]]
             continue

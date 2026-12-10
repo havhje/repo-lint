@@ -568,9 +568,10 @@ def test_a_unit_loop_that_shares_an_import_with_another_loop_is_one_group(
     )
     assert findings[0].fix == (
         "Choose an order for alpha_unit, beta_unit and gamma_unit, lowest first, and remove "
-        "each import between them where a lower unit imports a higher one, or move the code "
-        "they share into a lower unit that each can import (or set [layers].detect_cycles = "
-        "false in structure.toml)."
+        "each import between them where a lower unit imports a higher one (`repo-lint --map` "
+        "lists every import between the units; record the order in [layers.order] in "
+        "structure.toml), or move the code they share into a lower unit that each can import "
+        "(or set [layers].detect_cycles = false in structure.toml)."
     )
 
 
@@ -627,3 +628,47 @@ def test_a_big_unit_group_prints_six_imports_and_counts_the_rest(tmp_path: Path)
     assert findings[0].message.count(" imports ") == 6
     assert "src/app/b_unit.py:1 imports d_unit and 6 more). " in findings[0].message
     assert len(findings[0].also_at) == 11
+
+
+def test_a_figure_eight_of_units_is_one_finding(tmp_path: Path) -> None:
+    _write(tmp_path, "src/app/a_unit.py", "from app import b_unit\nfrom app import c_unit\n")
+    _write(tmp_path, "src/app/b_unit.py", "from app import a_unit\n")
+    _write(tmp_path, "src/app/c_unit.py", "from app import a_unit\n")
+
+    findings = _rl005(tmp_path)
+
+    assert [(f.path, f.line, f.level) for f in findings] == [("src/app/a_unit.py", 1, LEVEL_ERROR)]
+    assert findings[0].message == (
+        "Import loop between units: a_unit, b_unit and c_unit import each other in a circle "
+        "(src/app/a_unit.py:1 imports b_unit, src/app/a_unit.py:2 imports c_unit, "
+        "src/app/b_unit.py:1 imports a_unit, src/app/c_unit.py:1 imports a_unit). "
+        "Units must form a one-way chain."
+    )
+
+
+def test_a_layer_violation_is_not_part_of_a_unit_group(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        "structure.toml",
+        '[layers]\npackage = "app"\n\n[layers.order]\na_unit = 0\nd_unit = 1\n',
+    )
+    _write(
+        tmp_path,
+        "src/app/a_unit.py",
+        "from app import b_unit\nfrom app import c_unit\nfrom app import d_unit\n",
+    )
+    _write(tmp_path, "src/app/b_unit.py", "from app import a_unit\n")
+    _write(tmp_path, "src/app/c_unit.py", "from app import a_unit\n")
+    _write(tmp_path, "src/app/d_unit.py", "from app import a_unit\n")
+
+    findings = _rl005(tmp_path)
+
+    assert [(f.path, f.line) for f in findings] == [
+        ("src/app/a_unit.py", 1),
+        ("src/app/a_unit.py", 3),
+    ]
+    assert "a_unit, b_unit and c_unit import each other in a circle" in findings[0].message
+    assert "d_unit" not in findings[0].message
+    assert findings[1].message.startswith(
+        "Layer boundary violation: 'a_unit' (layer 0) cannot import 'd_unit' (layer 1)"
+    )
