@@ -21,6 +21,7 @@ from repo_lint.entry_points.agent_stop_hook import (
     run_hook,
 )
 from repo_lint.entry_points.command_line import render_structure_map
+from repo_lint.entry_points.hook_output_stream import silence_process_stdout, write_utf8
 
 SESSION_START_FLAG = "--session-start"
 MAX_CHARS_FLAG = "--max-chars"
@@ -189,26 +190,6 @@ def format_session_start_output(harness: str, context: str) -> dict[str, Any]:
     return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": context}}
 
 
-def _write_utf8(stream: TextIO, text: str) -> None:
-    """Write `text` as UTF-8 whatever the stream's own encoding, and flush it."""
-    buffer = getattr(stream, "buffer", None)
-    if buffer is None:
-        stream.write(text)
-    else:
-        stream.flush()
-        buffer.write(text.encode("utf-8"))
-    stream.flush()
-
-
-def _silence_process_stdout() -> None:
-    """Point the process's stdout at the null device so a failed write is not reported at exit."""
-    try:
-        if sys.stdout is not None:
-            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
-    except Exception:
-        return
-
-
 def run_session_start_hook(
     argv: Sequence[str],
     *,
@@ -236,7 +217,7 @@ def run_session_start_hook(
             target_cwd = Path(rest[0]) if rest else Path(os.getcwd())
             context = build_session_start_context(target_cwd, max_chars=max_chars)
             if context:
-                _write_utf8(out_stream, f"{context}\n")
+                write_utf8(out_stream, f"{context}\n")
             return 0
 
         if mode not in JSON_HARNESSES:
@@ -253,11 +234,11 @@ def run_session_start_hook(
         target_cwd = _session_cwd(mode, payload, Path(os.getcwd()))
         context = build_session_start_context(target_cwd, max_chars=max_chars)
         if context:
-            _write_utf8(out_stream, f"{json.dumps(format_session_start_output(mode, context))}\n")
+            write_utf8(out_stream, f"{json.dumps(format_session_start_output(mode, context))}\n")
         return 0
     except Exception:
         if stdout is None:
-            _silence_process_stdout()
+            silence_process_stdout()
         return 0
 
 

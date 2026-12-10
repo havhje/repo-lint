@@ -16,6 +16,7 @@ from repo_lint.data_models import (
     ToolDiffResult,
     ToolExecutionError,
 )
+from repo_lint.entry_points.hook_output_stream import silence_process_stdout, write_utf8
 from repo_lint.lint_rules import ALL_RULES
 from repo_lint.lint_run import (
     compute_diff_scope,
@@ -274,13 +275,26 @@ def _parse_hook_args(argv: Sequence[str]) -> tuple[str, list[str], bool, bool, b
     return mode, rest, check_ruff, check_ty, include_advice
 
 
+def _deliver(stream: TextIO, text: str, *, is_process_stdout: bool) -> None:
+    """Write `text` as UTF-8; a stream that cannot take it is given up on without noise."""
+    try:
+        write_utf8(stream, text)
+    except Exception:
+        if is_process_stdout:
+            silence_process_stdout()
+
+
 def run_hook(
     argv: Sequence[str],
     *,
     stdin: TextIO | None = None,
     stdout: TextIO | None = None,
 ) -> int:
-    """Execute the cross-harness stop hook; fails open (exit 0) on any unexpected error."""
+    """Execute the cross-harness stop hook; fails open (exit 0) on any unexpected error.
+
+    The answer is written as UTF-8 whatever the stream's encoding. A stream that cannot be
+    written to does not change the exit code: `check` still exits 2 when there are findings.
+    """
     in_stream = stdin if stdin is not None else sys.stdin
     out_stream = stdout if stdout is not None else sys.stdout
 
@@ -296,7 +310,7 @@ def run_hook(
                 include_advice=include_advice,
             )
             if reason:
-                out_stream.write(f"{reason}\n")
+                _deliver(out_stream, f"{reason}\n", is_process_stdout=stdout is None)
                 return 2
             return 0
 
@@ -321,7 +335,8 @@ def run_hook(
             include_advice=include_advice,
         )
         if reason:
-            out_stream.write(f"{json.dumps(format_hook_output(mode, reason))}\n")
+            answer = json.dumps(format_hook_output(mode, reason))
+            _deliver(out_stream, f"{answer}\n", is_process_stdout=stdout is None)
         return 0
     except Exception:
         return 0
