@@ -43,9 +43,9 @@ By default, `repo-lint` targets the current working directory (`--root` override
 | `repo-lint --map` | Print the human-readable repository tree and folder purposes from `structure.toml`. |
 | `--check-ruff-diff` | Run `ruff check` on diff-scoped Python files and report findings on changed/untracked lines (requires `--diff`). Respects `pyproject.toml` ignores and `[lint].ruff_extend_select`. |
 | `--check-ty-diff` | Run `ty check` on diff-scoped Python files and report `error` findings on changed/untracked lines (requires `--diff`). |
-| `--report-only` | Print findings as usual, but exit `0` instead of `1` when findings exist (still exits `2` on config/CLI/tool errors). |
+| `--report-only` | Print findings as usual (errors and advice), but exit `0` instead of `1` when findings exist (still exits `2` on config/CLI/tool errors). |
 | `--rules LIST` | Comma-separated subset of rules to run (e.g. `--rules RL001,RL004`). |
-| `--json` | Emit structured JSON output (`mode`, `root`, `rules`, `total`, `counts`, `diagnostics`, plus optional `ruff_diff` / `ty_diff`). |
+| `--json` | Emit structured JSON output (`mode`, `root`, `rules`, `total`, `counts`, `diagnostics`, plus optional `ruff_diff` / `ty_diff`). Each diagnostic carries `rule`, `path`, `line`, `message`, `fix`, and `level` (`"error"` or `"advice"`); `total` and `counts` count both levels. |
 | `--root PATH` | Target repository root (defaults to the current working directory). |
 
 ### Subcommand `init`
@@ -65,8 +65,8 @@ repo-lint init [--root PATH] [--package-name NAME] [--dry-run] [--profile python
 
 | Code | Meaning |
 |---|---|
-| `0` | Clean run (`0` findings), `--map` success, `init` success, or `--report-only` with findings. |
-| `1` | One or more diagnostics or `--check-ruff-diff` / `--check-ty-diff` findings (without `--report-only`). |
+| `0` | Clean run (`0` findings), a run whose only findings are `advice`, `--map` success, `init` success, or `--report-only` with findings. |
+| `1` | One or more `error` diagnostics or `--check-ruff-diff` / `--check-ty-diff` findings (without `--report-only`). |
 | `2` | Operational error printed to `stderr` (`Error: ...`): invalid CLI options, nonexistent `--root`, unknown `--rules`, missing `structure.toml` for `--map`, invalid `structure.toml` TOML/schema/regex, `--check-ruff-diff`/`--check-ty-diff` without `--diff`, unresolvable git ref, `git`/`ruff`/`ty` execution failure, or invalid `init` arguments. |
 
 ## Rule catalog (`RL001`–`RL007`)
@@ -81,9 +81,37 @@ repo-lint init [--root PATH] [--package-name NAME] [--dry-run] [--profile python
 | `RL006` | No runtime `sys.path` mutation | Parses AST across source roots and forbids mutating calls (`append`, `insert`, `extend`, `remove`, `pop`, `clear`, `reverse`, `sort`) or assignments/deletions targeting `sys.path` (including `import sys as ...` and `from sys import path as ...`). |
 | `RL007` | Deterministic naming guardrails | Bans **junk-drawer names** (`utils`, `helpers`, `common`, `misc`, `shared`, `stuff`, `temp`, `tmp`, `old`, `new`, `v2`, `v3`, `final`, `backup`, `copy`) in code roots, enforces `[naming].code_case` (`snake_case` by default), optional `[naming].docs_case` under `docs/` and `skills/`, optional minimum word counts for code file and directory names (`min_words_file`, `min_words_dir`; words are split on `_` and `-`), and per-directory `file_pattern` / `subdir_pattern` regexes. |
 
+### Finding levels
+
+Every finding has a level:
+
+| Level | Printed | In `--json` | Exit code |
+|---|---|---|---|
+| `error` (default) | In the main findings group | `"level": "error"` | `1` |
+| `advice` | In its own `Advice (does not fail the run)` group after the errors | `"level": "advice"` | Not affected |
+
+A rule (or one sub-check inside a rule) declares its default level. All of `RL001`–`RL007` default to `error`, so nothing changes until you configure levels. Ruff and `ty` diff findings are always errors.
+
+Change levels per rule ID in `structure.toml`, in either direction, and turn advice output off if you do not want it:
+
+| Key | Type | Default | Effect |
+|---|---|---|---|
+| `[lint.levels].<RULE_ID>` | `"error"` or `"advice"` | The rule's own default | Sets the level of every finding of that rule. `"advice"` lowers a rule so it reports without failing; `"error"` raises an advisory rule so it fails the run. |
+| `[lint].show_advice` | boolean | `true` | `false` drops advice findings from human output, `--json`, and `repo-lint-hook`. Errors are never dropped. |
+
+```toml
+[lint]
+show_advice = true
+
+[lint.levels]
+RL007 = "advice"   # report naming findings without failing the run
+```
+
+An unknown rule ID or a level other than `"error"` / `"advice"` in `[lint.levels]` exits `2`. Levels work the same with `--all` and `--diff`; `--report-only` still exits `0` whatever the levels are.
+
 ## `structure.toml` reference
 
-All tables in `structure.toml` are optional. When `structure.toml` is absent, `RL001` is a no-op and `RL005` only reports import loops, while `RL002`, `RL003`, `RL004`, `RL006`, and `RL007` run with safe defaults. Invalid TOML, wrong types, limits `< 1`, invalid naming cases, or invalid regexes exit `2`.
+All tables in `structure.toml` are optional. When `structure.toml` is absent, `RL001` is a no-op and `RL005` only reports import loops, while `RL002`, `RL003`, `RL004`, `RL006`, and `RL007` run with safe defaults. Invalid TOML, wrong types, limits `< 1`, invalid naming cases, invalid `[lint.levels]` entries, or invalid regexes exit `2`.
 
 Built-in exclusions always skip dot-files/dot-directories (`.git`, `.github`, `.venv`, `.scratch`, etc.), common build/cache directories (`__pycache__`, `.pytest_cache`, `.ruff_cache`, `.mypy_cache`, `node_modules`, `dist`, `build`), and Git-ignored paths inside Git repositories (disable via `[lint].respect_gitignore = false`). To lint chosen dot-directories, list them in `[lint].include_dot_dirs` (see [Linting dot-folders](#linting-dot-folders)).
 
@@ -139,6 +167,11 @@ source_paths = ["src", "packages/*/src"]   # used by RL006, RL007
 ruff_paths = ["src", "tests"]              # used by --check-ruff-diff
 ruff_extend_select = ["I", "UP"]           # layered via --extend-select
 ty_paths = ["src"]                         # used by --check-ty-diff
+show_advice = true                         # false hides advice-level findings
+
+# Per-rule finding level: "error" fails the run, "advice" only reports (see Finding levels)
+[lint.levels]
+RL007 = "advice"
 
 # Naming rules (RL007)
 [naming]
@@ -234,17 +267,18 @@ repo-lint init
 
 ## Agent stop hook (`repo-lint-hook`)
 
-`repo-lint-hook` runs the same checks as `repo-lint --diff HEAD --check-ruff-diff --check-ty-diff` on **uncommitted changes** when a coding agent ends its turn. New findings are handed back to the agent, which gets one more turn to fix them.
+`repo-lint-hook` runs the same checks as `repo-lint --diff HEAD --check-ruff-diff --check-ty-diff` on **uncommitted changes** when a coding agent ends its turn. New `error` findings are handed back to the agent, which gets one more turn to fix them. Advice findings (see [Finding levels](#finding-levels)) are left out unless you pass `--include-advice`.
 
 | Situation | Result |
 |---|---|
 | No `structure.toml` between the working directory and the git root | Silent, exit `0` |
 | No uncommitted changes, or none with new findings | Silent, exit `0` |
 | New `RL001`–`RL007`, Ruff, or `ty` findings on changed files/lines | Findings returned to the agent |
+| New findings are advice only | Silent, exit `0`. With `--include-advice`: advice returned to the agent, marked as optional |
 | Agent is already continuing because of a stop hook, or the turn was cancelled or errored | Silent, exit `0` (no loops) |
 | Malformed stdin, invalid `structure.toml`, missing Ruff/`ty`, or any internal error | Silent, exit `0` (fails open) |
 
-Install `repo-lint` once so the command is on `PATH` (`uv tool install`; the hook ships in releases after `v0.1.1`), then register it per harness. Pass `--no-ruff` and/or `--no-ty` to skip those checks.
+Install `repo-lint` once so the command is on `PATH` (`uv tool install`; the hook ships in releases after `v0.1.1`), then register it per harness. Pass `--no-ruff` and/or `--no-ty` to skip those checks, and `--include-advice` to hand back advice findings as well as errors (for example `repo-lint-hook claude --include-advice`).
 
 | Harness | Command | Where | Response when findings exist |
 |---|---|---|---|

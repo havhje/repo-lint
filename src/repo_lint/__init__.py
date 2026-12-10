@@ -2,6 +2,9 @@ from __future__ import annotations
 
 from repo_lint.data_models import (
     DEFAULT_BANNED_NAMES,
+    LEVEL_ADVICE,
+    LEVEL_ERROR,
+    VALID_LEVELS,
     ConfigError,
     Diagnostic,
     DiffScope,
@@ -19,6 +22,7 @@ from repo_lint.lint_run.changed_lines_filter import (
     filter_diagnostics_for_diff,
 )
 from repo_lint.lint_run.rule_runner import (
+    apply_finding_levels,
     format_human,
     format_json,
     parse_rules_arg,
@@ -47,6 +51,8 @@ __all__ = [
     "DirSpec",
     "InitAction",
     "InitResult",
+    "LEVEL_ADVICE",
+    "LEVEL_ERROR",
     "LINE_SCOPED_RULES",
     "LayerSpec",
     "LintResult",
@@ -57,7 +63,9 @@ __all__ = [
     "StructureSpec",
     "ToolDiffResult",
     "ToolExecutionError",
+    "VALID_LEVELS",
     "__version__",
+    "apply_finding_levels",
     "compute_diff_scope",
     "filter_diagnostics_for_diff",
     "format_human",

@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 
 from repo_lint.data_models import (
+    LEVEL_ADVICE,
     ConfigError,
     Diagnostic,
     LintResult,
@@ -82,13 +84,45 @@ def _resolve_root(root: Path) -> Path:
     return resolved
 
 
+def apply_finding_levels(
+    diagnostics: Sequence[Diagnostic],
+    spec: StructureSpec | None,
+) -> list[Diagnostic]:
+    """Resolve each finding's level and drop advice when it is turned off.
+
+    A finding starts at the level its rule declared (`Diagnostic.level`). `[lint.levels]`
+    overrides that per rule ID, in either direction. `[lint].show_advice = false` then
+    removes every finding that is still advice.
+    """
+    if spec is None:
+        return list(diagnostics)
+
+    unknown = sorted(rule_id for rule_id in spec.levels if rule_id not in RULE_CHECKS)
+    if unknown:
+        raise ConfigError(
+            f"Unknown rule ID(s) in [lint.levels] in structure.toml: {', '.join(unknown)}. "
+            f"Valid rules: {', '.join(ALL_RULES)}."
+        )
+
+    resolved: list[Diagnostic] = []
+    for diag in diagnostics:
+        level = spec.levels.get(diag.rule, diag.level)
+        if level == LEVEL_ADVICE and not spec.show_advice:
+            continue
+        resolved.append(diag if level == diag.level else replace(diag, level=level))
+    return resolved
+
+
 def run_rules(
     root: Path,
     selected_rules: Sequence[str] | None = None,
     *,
     spec: StructureSpec | None = None,
 ) -> list[Diagnostic]:
-    """Execute selected rules against `root` and return deterministically sorted diagnostics."""
+    """Execute selected rules against `root` and return deterministically sorted diagnostics.
+
+    Levels are already resolved against `[lint.levels]` and `[lint].show_advice`.
+    """
     resolved_root = _resolve_root(root)
     rules = _normalize_selected_rules(selected_rules)
     loaded_spec = spec if spec is not None else load_structure_spec(resolved_root)
@@ -104,6 +138,7 @@ def run_rules(
         rule_spec = loaded_spec if rule_id == "RL001" else fallback_spec
         diagnostics.extend(handler(resolved_root, rule_spec))
 
+    diagnostics = apply_finding_levels(diagnostics, loaded_spec)
     diagnostics.sort(key=lambda d: (d.rule, d.path, d.line, d.message))
     return diagnostics
 
@@ -160,44 +195,55 @@ def run_lint(
     )
 
 
+def _format_rule_groups(result: LintResult, diagnostics: Sequence[Diagnostic]) -> list[str]:
+    by_rule: dict[str, list[Diagnostic]] = {}
+    for diag in diagnostics:
+        by_rule.setdefault(diag.rule, []).append(diag)
+
+    ordered_rules = list(result.rules) + [
+        rule_id for rule_id in by_rule if rule_id not in result.rules
+    ]
+    lines: list[str] = []
+    for rule_id in ordered_rules:
+        rule_diags = by_rule.get(rule_id)
+        if not rule_diags:
+            continue
+        title = RULE_TITLES.get(rule_id, rule_id)
+        lines.append(f"== {rule_id}: {title} ({len(rule_diags)}) ==")
+        for diag in rule_diags:
+            lines.append(f"  {diag.rule}  {diag.path}:{diag.line}")
+            lines.append(f"    Problem: {diag.message}")
+            lines.append(f"    Fix:     {diag.fix}")
+        lines.append("")
+    return lines
+
+
 def format_human(result: LintResult) -> str:
-    """Render a `LintResult` as actionable human-readable text."""
-    total = len(result.diagnostics)
-    if total == 0 and not result.has_findings:
+    """Render a `LintResult` as actionable human-readable text: errors first, then advice."""
+    if not result.has_findings:
         return (
             f"repo-lint ({result.mode}): 0 findings across {len(result.rules)} rules "
             f"({', '.join(result.rules)})."
         )
 
+    errors = result.errors
+    advice = result.advice
+    advice_suffix = f", {len(advice)} advice" if advice else ""
+
     lines: list[str] = []
-    if result.diagnostics:
-        lines.append(f"repo-lint ({result.mode}): {total} finding(s)")
+    if errors:
+        lines.append(f"repo-lint ({result.mode}): {len(errors)} finding(s){advice_suffix}")
         lines.append("")
-
-        by_rule: dict[str, list[Diagnostic]] = {}
-        for diag in result.diagnostics:
-            by_rule.setdefault(diag.rule, []).append(diag)
-
-        ordered_rules = list(result.rules) + [
-            rule_id for rule_id in by_rule if rule_id not in result.rules
-        ]
-        for rule_id in ordered_rules:
-            rule_diags = by_rule.get(rule_id)
-            if not rule_diags:
-                continue
-            title = RULE_TITLES.get(rule_id, rule_id)
-            lines.append(f"== {rule_id}: {title} ({len(rule_diags)}) ==")
-            for diag in rule_diags:
-                lines.append(f"  {diag.rule}  {diag.path}:{diag.line}")
-                lines.append(f"    Problem: {diag.message}")
-                lines.append(f"    Fix:     {diag.fix}")
-            lines.append("")
+        lines.extend(_format_rule_groups(result, errors))
 
         lines.append("Summary by rule:")
         for rule_id in result.rules:
-            lines.append(f"  {rule_id}: {result.counts.get(rule_id, 0)}")
+            error_count = sum(1 for diag in errors if diag.rule == rule_id)
+            advice_count = sum(1 for diag in advice if diag.rule == rule_id)
+            advice_note = f" (+{advice_count} advice)" if advice_count else ""
+            lines.append(f"  {rule_id}: {error_count}{advice_note}")
     else:
-        lines.append(f"repo-lint ({result.mode}): 0 rule finding(s)")
+        lines.append(f"repo-lint ({result.mode}): 0 rule finding(s){advice_suffix}")
 
     if result.ruff_diff is not None and result.ruff_diff.output:
         if lines:
@@ -210,6 +256,13 @@ def format_human(result: LintResult) -> str:
             lines.append("")
         lines.append(f"[ty-diff] (exit {result.ty_diff.exit_code})")
         lines.append(result.ty_diff.output)
+
+    if advice:
+        lines.append("")
+        lines.append(f"Advice (does not fail the run): {len(advice)} finding(s)")
+        lines.append("")
+        lines.extend(_format_rule_groups(result, advice))
+        lines.pop()
 
     return "\n".join(lines)
 

@@ -22,15 +22,26 @@ DEFAULT_BANNED_NAMES: frozenset[str] = frozenset({
 })
 
 
+LEVEL_ERROR = "error"
+LEVEL_ADVICE = "advice"
+VALID_LEVELS: frozenset[str] = frozenset({LEVEL_ERROR, LEVEL_ADVICE})
+
+
 @dataclass(frozen=True)
 class Diagnostic:
-    """Single actionable lint finding."""
+    """Single actionable lint finding.
+
+    `level` is the default level the rule or sub-check declares for this finding:
+    `LEVEL_ERROR` fails the run, `LEVEL_ADVICE` is reported without failing it.
+    `[lint.levels]` in `structure.toml` can override it per rule ID.
+    """
 
     rule: str
     path: str
     line: int
     message: str
     fix: str
+    level: str = LEVEL_ERROR
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -87,6 +98,8 @@ class StructureSpec:
     ruff_paths: tuple[str, ...] | None = None
     ruff_extend_select: tuple[str, ...] = ()
     ty_paths: tuple[str, ...] | None = None
+    levels: dict[str, str] = field(default_factory=dict)
+    show_advice: bool = True
     code_case: str = "snake_case"
     docs_case: str | None = None
     ban_generic_names: bool = True
@@ -149,12 +162,28 @@ class LintResult:
     ty_diff: ToolDiffResult | None = None
 
     @property
-    def has_findings(self) -> bool:
+    def errors(self) -> tuple[Diagnostic, ...]:
+        """Diagnostics that fail the run."""
+        return tuple(d for d in self.diagnostics if d.level != LEVEL_ADVICE)
+
+    @property
+    def advice(self) -> tuple[Diagnostic, ...]:
+        """Diagnostics that are reported without failing the run."""
+        return tuple(d for d in self.diagnostics if d.level == LEVEL_ADVICE)
+
+    @property
+    def has_errors(self) -> bool:
+        """True when the run should fail: an error diagnostic or a ruff/ty diff finding."""
         return (
-            bool(self.diagnostics)
+            bool(self.errors)
             or (self.ruff_diff is not None and self.ruff_diff.exit_code != 0)
             or (self.ty_diff is not None and self.ty_diff.exit_code != 0)
         )
+
+    @property
+    def has_findings(self) -> bool:
+        """True when there is anything to report, advice included."""
+        return bool(self.diagnostics) or self.has_errors
 
     def to_dict(self) -> dict[str, object]:
         payload: dict[str, object] = {

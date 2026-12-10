@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from repo_lint.data_models import (
+    LEVEL_ADVICE,
     ConfigError,
     DiffScope,
     LintResult,
@@ -115,11 +116,19 @@ def _truncate_reason(text: str, max_chars: int = MAX_REASON_CHARS) -> str:
 
 
 def _format_remediation(result: LintResult) -> str:
-    header = (
-        "End-of-turn quality check found uncommitted lint/type issues. "
-        "Fix these findings before finishing (run `repo-lint --map` to inspect "
-        "allowed folders, router boundaries, and naming rules):"
-    )
+    if result.has_errors:
+        header = (
+            "End-of-turn quality check found uncommitted lint/type issues. "
+            "Fix these findings before finishing (run `repo-lint --map` to inspect "
+            "allowed folders, router boundaries, and naming rules):"
+        )
+    else:
+        header = (
+            "End-of-turn quality check found advice only on uncommitted changes. "
+            "Advice comes from heuristics and does not fail the run: apply it where it "
+            "is right, then finish (run `repo-lint --map` to inspect allowed folders, "
+            "router boundaries, and naming rules):"
+        )
     body = format_human(result)
     return _truncate_reason(f"{header}\n\n{body}")
 
@@ -129,8 +138,12 @@ def evaluate_stop_hook(
     *,
     check_ruff: bool = True,
     check_ty: bool = True,
+    include_advice: bool = False,
 ) -> str | None:
-    """Evaluate uncommitted changes in a governed repo and return actionable feedback or None."""
+    """Evaluate uncommitted changes in a governed repo and return actionable feedback or None.
+
+    Advice findings are left out unless `include_advice` is set.
+    """
     root = find_governed_root(cwd)
     if root is None:
         return None
@@ -166,6 +179,8 @@ def evaluate_stop_hook(
         return None
 
     diagnostics = filter_diagnostics_for_diff(all_diags, scope, root, spec)
+    if not include_advice:
+        diagnostics = [diag for diag in diagnostics if diag.level != LEVEL_ADVICE]
 
     ruff_diff: ToolDiffResult | None = None
     if check_ruff:
@@ -235,9 +250,10 @@ def format_hook_output(harness: str, reason: str) -> dict[str, Any]:
     return {"decision": "block", "reason": reason}
 
 
-def _parse_hook_args(argv: Sequence[str]) -> tuple[str, list[str], bool, bool]:
+def _parse_hook_args(argv: Sequence[str]) -> tuple[str, list[str], bool, bool, bool]:
     check_ruff = True
     check_ty = True
+    include_advice = False
     positional: list[str] = []
 
     for token in argv:
@@ -245,6 +261,8 @@ def _parse_hook_args(argv: Sequence[str]) -> tuple[str, list[str], bool, bool]:
             check_ruff = False
         elif token == "--no-ty":
             check_ty = False
+        elif token == "--include-advice":
+            include_advice = True
         elif token.startswith("-"):
             continue
         else:
@@ -252,7 +270,7 @@ def _parse_hook_args(argv: Sequence[str]) -> tuple[str, list[str], bool, bool]:
 
     mode = positional[0] if positional else ""
     rest = positional[1:]
-    return mode, rest, check_ruff, check_ty
+    return mode, rest, check_ruff, check_ty, include_advice
 
 
 def run_hook(
@@ -266,11 +284,16 @@ def run_hook(
     out_stream = stdout if stdout is not None else sys.stdout
 
     try:
-        mode, rest, check_ruff, check_ty = _parse_hook_args(argv)
+        mode, rest, check_ruff, check_ty, include_advice = _parse_hook_args(argv)
 
         if mode == "check":
             target_cwd = Path(rest[0]) if rest else Path(os.getcwd())
-            reason = evaluate_stop_hook(target_cwd, check_ruff=check_ruff, check_ty=check_ty)
+            reason = evaluate_stop_hook(
+                target_cwd,
+                check_ruff=check_ruff,
+                check_ty=check_ty,
+                include_advice=include_advice,
+            )
             if reason:
                 out_stream.write(f"{reason}\n")
                 return 2
@@ -290,7 +313,12 @@ def run_hook(
             return 0
 
         target_cwd = extract_cwd(mode, payload, fallback=Path(os.getcwd()))
-        reason = evaluate_stop_hook(target_cwd, check_ruff=check_ruff, check_ty=check_ty)
+        reason = evaluate_stop_hook(
+            target_cwd,
+            check_ruff=check_ruff,
+            check_ty=check_ty,
+            include_advice=include_advice,
+        )
         if reason:
             out_stream.write(f"{json.dumps(format_hook_output(mode, reason))}\n")
         return 0

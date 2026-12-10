@@ -5,7 +5,13 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-from repo_lint.data_models import ConfigError, DirSpec, LayerSpec, StructureSpec
+from repo_lint.data_models import (
+    VALID_LEVELS,
+    ConfigError,
+    DirSpec,
+    LayerSpec,
+    StructureSpec,
+)
 from repo_lint.repo_config.path_exclusions import (
     attach_gitignore_exclusions,
     is_excluded,
@@ -97,6 +103,23 @@ def _parse_include_dot_dirs(value: Any) -> tuple[str, ...]:
             )
         names.append(name)
     return tuple(names)
+
+
+def _parse_levels(lint_table: dict[str, Any]) -> dict[str, str]:
+    """Parse `[lint.levels]`: rule ID -> "error" | "advice"."""
+    levels: dict[str, str] = {}
+    for raw_rule, raw_level in _expect_table(lint_table, "levels", "lint.levels").items():
+        rule_id = raw_rule.strip().upper()
+        if not rule_id:
+            raise ConfigError("[lint.levels] keys in structure.toml must be non-empty rule IDs.")
+        level = _expect_str(raw_level, f"[lint.levels].{rule_id}")
+        if level not in VALID_LEVELS:
+            raise ConfigError(
+                f"Invalid [lint.levels].{rule_id} '{level}' in structure.toml. "
+                f"Expected one of: {', '.join(sorted(VALID_LEVELS))}."
+            )
+        levels[rule_id] = level
+    return levels
 
 
 def _parse_dirs(dirs_table: dict[str, Any]) -> dict[str, DirSpec]:
@@ -358,6 +381,12 @@ def load_structure_spec(root: Path) -> StructureSpec | None:
         if "ty_paths" in lint_table
         else None
     )
+    levels = _parse_levels(lint_table)
+    show_advice = (
+        _expect_bool(lint_table["show_advice"], "[lint].show_advice")
+        if "show_advice" in lint_table
+        else True
+    )
 
     naming_table = _expect_table(raw, "naming", "naming")
     code_case = (
@@ -445,6 +474,8 @@ def load_structure_spec(root: Path) -> StructureSpec | None:
         ruff_paths=ruff_paths,
         ruff_extend_select=ruff_extend_select,
         ty_paths=ty_paths,
+        levels=levels,
+        show_advice=show_advice,
         code_case=code_case,
         docs_case=docs_case,
         ban_generic_names=ban_generic_names,

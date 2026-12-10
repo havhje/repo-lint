@@ -29,8 +29,12 @@ A declarative import constraint in `[layers]` specifying which sibling packages 
 _Avoid_: Import whitelist.
 
 **Diagnostic**:
-A single actionable lint finding containing a stable Rule ID (`RL001`–`RL007`), repository-relative POSIX `path`, 1-based `line`, human explanation of what is wrong, and the exact fix and target file.
+A single actionable lint finding containing a stable Rule ID (`RL001`–`RL007`), repository-relative POSIX `path`, 1-based `line`, human explanation of what is wrong, the exact fix and target file, and a **finding level**.
 _Avoid_: Warning, lint error object.
+
+**Finding level**:
+Whether a **diagnostic** fails the run: `error` (default, exit `1`) or `advice` (reported in its own group, exit code unaffected). A rule or sub-check declares its default level; `[lint.levels]` in `structure.toml` overrides it per Rule ID.
+_Avoid_: Severity, warning.
 
 **Diff ratchet**:
 Running `repo-lint --diff <git-ref>` against `git merge-base <git-ref> HEAD` (with `--no-renames`) so only newly added or modified files and lines fail, letting legacy repositories adopt checks on day 1 without a big-bang rewrite.
