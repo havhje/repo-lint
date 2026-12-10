@@ -501,3 +501,35 @@ def test_diff_output_stays_sorted_after_a_finding_moves_to_a_changed_line(
         ("src/app/core_logic/m_mod.py", 2),
         ("src/app/core_logic/z_mod.py", 2),
     ]
+
+
+def test_group_finding_sits_on_the_lowest_import_line_of_its_first_member(
+    tmp_path: Path,
+) -> None:
+    _write(tmp_path, "src/app/core_logic/a_mod.py", "from . import c_mod\nfrom . import b_mod\n")
+    _write(tmp_path, "src/app/core_logic/b_mod.py", "from . import a_mod\n")
+    _write(tmp_path, "src/app/core_logic/c_mod.py", "from . import a_mod\n")
+
+    findings = _rl005(tmp_path)
+
+    assert [(f.path, f.line) for f in findings] == [("src/app/core_logic/a_mod.py", 1)]
+    assert "(src/app/core_logic/a_mod.py:1 imports c_mod, " in findings[0].message
+
+
+def test_message_lists_at_most_six_imports_of_a_large_group(tmp_path: Path) -> None:
+    names = ["a_mod", "b_mod", "c_mod", "d_mod"]
+    for name in names:
+        others = [other for other in names if other != name]
+        _write(
+            tmp_path,
+            f"src/app/core_logic/{name}.py",
+            "".join(f"from . import {other}\n" for other in others),
+        )
+
+    findings = _rl005(tmp_path)
+
+    assert len(findings) == 1
+    assert findings[0].message.count(" imports ") == 6
+    assert "src/app/core_logic/b_mod.py:3 imports d_mod and 6 more). " in findings[0].message
+    assert len(findings[0].also_at) == 11
+    assert ("src/app/core_logic/d_mod.py", 3) in findings[0].also_at

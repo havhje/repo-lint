@@ -14,6 +14,7 @@ from pathlib import Path
 from repo_lint.data_models import LEVEL_ADVICE, Diagnostic, InnerOrderSpec, LayerSpec
 
 INIT_NAME = "__init__"
+MAX_IMPORTS_SHOWN = 6
 
 ModulePath = tuple[str, ...]
 ImportPlace = tuple[str, int]
@@ -198,9 +199,10 @@ def _loop_diagnostic(
     edges = [
         (source, target, graph[source][target])
         for source in group
-        for target in sorted(graph.get(source, {}))
+        for target in graph.get(source, {})
         if target in group
     ]
+    edges.sort(key=lambda edge: (edge[0], edge[2]))
     if len(edges) == len(group):
         chain = [group[0]]
         while len(chain) <= len(group):
@@ -209,9 +211,10 @@ def _loop_diagnostic(
         edges.sort(key=lambda edge: chain.index(edge[0]))
     else:
         shape = f"{_join_names([_label(node) for node in group])} import each other in a circle"
-    imports = ", ".join(
-        f"{path}:{line} imports {_label(target)}" for _, target, (path, line) in edges
-    )
+    shown = [f"{path}:{line} imports {_label(target)}" for _, target, (path, line) in edges]
+    imports = ", ".join(shown[:MAX_IMPORTS_SHOWN])
+    if len(shown) > MAX_IMPORTS_SHOWN:
+        imports += f" and {len(shown) - MAX_IMPORTS_SHOWN} more"
 
     if INIT_NAME in group:
         back = [f"{path}:{line}" for _, target, (path, line) in edges if target == INIT_NAME]
