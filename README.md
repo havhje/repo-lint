@@ -13,6 +13,7 @@ Fast-growing Python repositories tend to drift toward flat directories, vague **
 - **Diff ratchet (`--diff`)**: Evaluates changes against `git merge-base <git-ref> HEAD` (with `--no-renames`) so legacy repositories can enforce rules on newly added or modified files and lines from day one, alongside optional Ruff and `ty` diff checks.
 - **Starter template (`repo-lint init`)**: Idempotently scaffolds a compliant baseline repository (`pyproject.toml`, `structure.toml`, `GLOSSARY.md`, `AGENTS.md`, `CLAUDE.md` symlink, `src/<pkg>/`, `tests/`, `.github/workflows/ci.yml`) without overwriting existing files.
 - **Cross-harness stop hook (`repo-lint-hook`)**: Runs the diff ratchet with Ruff and `ty` diff checks on uncommitted changes when a coding agent ends its turn in Claude Code, Codex, Antigravity, or Pi. Silent outside repositories with a `structure.toml`, and fails open on unexpected errors.
+- **Session-start hook (`repo-lint-hook ... --session-start`)**: Hands the agent the short structure map when a session starts, so it sees where files belong before it writes any. Capped in size, silent outside repositories with a `structure.toml`, and fails open.
 
 ## Installation
 
@@ -435,6 +436,86 @@ export default function repoLintStop(pi: ExtensionAPI) {
   });
 }
 ```
+
+## Agent session-start hook (`repo-lint-hook ... --session-start`)
+
+The stop hook reports a wrong placement after the files exist. With `--session-start`, `repo-lint-hook` instead prints the short map (`repo-lint --map --short`, see [Structure map](#structure-map---map)) when a session starts, in the shape the harness adds to the agent's context. One line in front of the map says what it is. Without the flag, every `repo-lint-hook` command works as described above.
+
+| Situation | Result |
+|---|---|
+| A `structure.toml` between the working directory and the git root | The short map of the nearest one, exit `0` |
+| No `structure.toml` between the working directory and the git root | Prints nothing, exit `0` |
+| The text is longer than the cap | Cut at a line end; a last line says the map was shortened and names `repo-lint --map --short` |
+| Malformed stdin, invalid `structure.toml`, or any internal error | Prints nothing, exit `0` (fails open) |
+
+`--max-chars N` sets the cap on the text the agent gets (the leading line, the map, and the closing line when cut). The default is `4000` characters, about a thousand tokens; raise it for a repository whose short map is longer and worth the room. `N` must be a whole number above `0`: check mode prints `Error: ...` on `stderr` and exits `2` otherwise, the harness modes print nothing and exit `0`.
+
+| Harness | Command | Where | Response |
+|---|---|---|---|
+| Claude Code | `repo-lint-hook claude --session-start` | `SessionStart` hook in `.claude/settings.json` (project) or `~/.claude/settings.json` | `{"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": ...}}` |
+| Codex | `repo-lint-hook codex --session-start` | `SessionStart` hook in `.codex/hooks.json` (trusted project) or `~/.codex/hooks.json` | Same as Claude Code |
+| Antigravity | `repo-lint-hook agy --session-start` | `SessionStart` hook in `.agents/hooks.json` (workspace) or `~/.gemini/config/hooks.json` | `{"injectSteps": [{"systemMessage": {"systemMessage": ...}}]}` |
+| Pi | `repo-lint-hook check <cwd> --session-start` | Extension on `session_start` and `before_agent_start` | Plain map on stdout |
+
+All three harnesses with command hooks have a session-start event. Pi does not have one that can add context: its `session_start` event returns nothing to the model, so the extension below adds the map before the first run of each session.
+
+Claude Code and Codex share one shape. Without a `matcher` the hook also runs on resume, `/clear`, and compaction, which is when the map would otherwise be lost:
+
+```json
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          { "type": "command", "command": "repo-lint-hook claude --session-start", "timeout": 30 }
+        ]
+      }
+    ]
+  }
+}
+```
+
+Antigravity (`hooks.json`; add the event next to `Stop` when the stop hook is registered too):
+
+```json
+{
+  "repo-lint": {
+    "SessionStart": [
+      { "type": "command", "command": "repo-lint-hook agy --session-start", "timeout": 30 }
+    ]
+  }
+}
+```
+
+Pi (`.pi/extensions/` in the project, or `~/.pi/agent/extensions/`):
+
+```typescript
+import { execFile } from "node:child_process";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+
+export default function repoLintSessionStart(pi: ExtensionAPI) {
+  let sent = false;
+  pi.on("session_start", () => {
+    sent = false;
+  });
+  pi.on("before_agent_start", async (_event, ctx) => {
+    if (sent) return;
+    sent = true;
+    const map = await new Promise<string>((done) => {
+      execFile(
+        "repo-lint-hook",
+        ["check", ctx.cwd, "--session-start"],
+        { timeout: 30000 },
+        (err, stdout) => done(err ? "" : stdout.trim()),
+      );
+    });
+    if (!map) return;
+    return { message: { customType: "repo-lint-map", content: map, display: false } };
+  });
+}
+```
+
+Hook reference per harness: [Claude Code](https://code.claude.com/docs/en/hooks), [Codex](https://developers.openai.com/codex/hooks), [Antigravity](https://antigravity.google/docs/hooks), [Pi](https://pi.dev/docs/latest/extensions).
 
 ## CI workflow snippet
 

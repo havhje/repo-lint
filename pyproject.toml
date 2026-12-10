@@ -12,7 +12,7 @@ dependencies = []
 
 [project.scripts]
 repo-lint = "repo_lint.entry_points.command_line:main"
-repo-lint-hook = "repo_lint.entry_points.agent_stop_hook:main"
+repo-lint-hook = "repo_lint.entry_points.session_start_hook:main"
 
 [dependency-groups]
 dev = [

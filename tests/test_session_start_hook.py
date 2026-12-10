@@ -1,0 +1,370 @@
+from __future__ import annotations
+
+import io
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from repo_lint.entry_points import session_start_hook as hook
+from repo_lint.entry_points.session_start_hook import run_repo_lint_hook
+
+STRUCTURE_TOML = """
+[roots]
+allowed = ["src"]
+
+[roots.purpose]
+src = "Package source."
+
+[dirs."src/app"]
+purpose = "Application package."
+
+[dirs."src/app/entry_points"]
+purpose = "Ways in."
+
+[dirs."src/app/core_logic"]
+purpose = "The work."
+"""
+
+GOVERNED_FILES = {
+    "structure.toml": STRUCTURE_TOML,
+    "src/app/__init__.py": "",
+    "src/app/entry_points/__init__.py": "from app.core_logic import run\n",
+    "src/app/core_logic/__init__.py": "def run() -> None: ...\n",
+}
+
+JSON_HARNESSES = ("claude", "codex", "agy")
+START = "--session-start"
+
+
+def _git(repo: Path, *args: str) -> None:
+    proc = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, check=False)
+    if proc.returncode != 0:
+        raise AssertionError(f"git {' '.join(args)} failed: {proc.stdout}{proc.stderr}")
+
+
+def _write(repo: Path, rel: str, content: str) -> None:
+    target = repo / rel
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(content, encoding="utf-8")
+
+
+def _make_repo(tmp_path: Path, files: dict[str, str]) -> Path:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-b", "main")
+    for rel, content in files.items():
+        _write(repo, rel, content)
+    return repo
+
+
+def _governed_repo(tmp_path: Path) -> Path:
+    return _make_repo(tmp_path, GOVERNED_FILES)
+
+
+def _run(
+    args: list[str],
+    payload: object | None = None,
+    *,
+    raw_stdin: str | None = None,
+) -> tuple[int, str, str]:
+    stdin_text = raw_stdin if raw_stdin is not None else json.dumps(payload)
+    out = io.StringIO()
+    err = io.StringIO()
+    code = run_repo_lint_hook(args, stdin=io.StringIO(stdin_text), stdout=out, stderr=err)
+    return code, out.getvalue(), err.getvalue()
+
+
+def _start_payload(harness: str, cwd: Path) -> dict[str, object]:
+    if harness == "agy":
+        return {"hookEventName": "SessionStart", "workspacePaths": [str(cwd)], "cwd": str(cwd)}
+    return {"hook_event_name": "SessionStart", "source": "startup", "cwd": str(cwd)}
+
+
+def _context_text(harness: str, output: str) -> str:
+    """Pull the text the harness adds to the agent's context out of the hook's stdout."""
+    if harness == "check":
+        return output
+    data = json.loads(output)
+    if harness == "agy":
+        assert list(data) == ["injectSteps"]
+        (step,) = data["injectSteps"]
+        assert list(step) == ["systemMessage"]
+        assert list(step["systemMessage"]) == ["systemMessage"]
+        return step["systemMessage"]["systemMessage"]
+    assert list(data) == ["hookSpecificOutput"]
+    assert data["hookSpecificOutput"]["hookEventName"] == "SessionStart"
+    assert sorted(data["hookSpecificOutput"]) == ["additionalContext", "hookEventName"]
+    return data["hookSpecificOutput"]["additionalContext"]
+
+
+def _assert_is_short_map(text: str) -> None:
+    lines = text.splitlines()
+    assert lines[0].startswith("Repository structure map (repo-lint)")
+    assert "`repo-lint --map`" in lines[0]
+    assert "src/ — Package source." in lines
+    assert any(line.strip() == "core_logic/ — The work." for line in lines)
+    assert any(line.strip().startswith("uses: core_logic") for line in lines)
+
+
+@pytest.mark.parametrize("harness", JSON_HARNESSES)
+def test_json_harness_gets_the_short_map_in_its_context_field(tmp_path: Path, harness: str) -> None:
+    repo = _governed_repo(tmp_path)
+
+    code, output, err = _run([harness, START], _start_payload(harness, repo))
+
+    assert (code, err) == (0, "")
+    assert output.endswith("\n") and output.count("\n") == 1
+    text = _context_text(harness, output)
+    _assert_is_short_map(text)
+    assert "shortened" not in text
+
+
+def test_flag_may_come_before_the_harness_name(tmp_path: Path) -> None:
+    repo = _governed_repo(tmp_path)
+
+    code, output, _ = _run([START, "claude"], _start_payload("claude", repo))
+
+    assert code == 0
+    _assert_is_short_map(_context_text("claude", output))
+
+
+def test_agy_falls_back_to_the_first_workspace_path(tmp_path: Path) -> None:
+    repo = _governed_repo(tmp_path)
+    payload = {"hookEventName": "SessionStart", "workspacePaths": [str(repo)], "cwd": ""}
+
+    code, output, _ = _run(["agy", START], payload)
+
+    assert code == 0
+    _assert_is_short_map(_context_text("agy", output))
+
+
+def test_check_mode_prints_the_plain_short_map(tmp_path: Path) -> None:
+    repo = _governed_repo(tmp_path)
+
+    code, output, err = _run(["check", str(repo), START], raw_stdin="")
+
+    assert (code, err) == (0, "")
+    assert output.endswith("\n") and not output.endswith("\n\n")
+    _assert_is_short_map(output)
+
+
+def test_check_mode_defaults_to_the_working_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _governed_repo(tmp_path)
+    monkeypatch.chdir(repo / "src")
+
+    code, output, _ = _run(["check", START], raw_stdin="")
+
+    assert code == 0
+    _assert_is_short_map(output)
+
+
+@pytest.mark.parametrize("harness", JSON_HARNESSES)
+def test_json_harness_is_silent_without_structure_toml(tmp_path: Path, harness: str) -> None:
+    repo = _make_repo(tmp_path, {"README.md": "# plain\n"})
+
+    assert _run([harness, START], _start_payload(harness, repo)) == (0, "", "")
+
+
+def test_check_mode_is_silent_without_structure_toml(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path, {"README.md": "# plain\n"})
+
+    assert _run(["check", str(repo), START], raw_stdin="") == (0, "", "")
+
+
+def test_structure_toml_above_the_git_root_is_not_used(tmp_path: Path) -> None:
+    _write(tmp_path, "structure.toml", STRUCTURE_TOML)
+    repo = _make_repo(tmp_path, {"README.md": "# plain\n"})
+
+    assert _run(["claude", START], _start_payload("claude", repo)) == (0, "", "")
+    assert _run(["check", str(repo), START], raw_stdin="") == (0, "", "")
+
+
+def test_nearest_structure_toml_below_the_git_root_is_used(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path, {"README.md": "# plain\n"})
+    for rel, content in GOVERNED_FILES.items():
+        _write(repo, f"services/api/{rel}", content)
+
+    code, output, _ = _run(
+        ["claude", START], _start_payload("claude", repo / "services/api/src/app")
+    )
+
+    assert code == 0
+    _assert_is_short_map(_context_text("claude", output))
+    assert _run(["claude", START], _start_payload("claude", repo)) == (0, "", "")
+
+
+def _big_repo(tmp_path: Path) -> Path:
+    dirs = "".join(
+        f'\n[dirs."src/app/feature_area_{n:02d}"]\npurpose = "Feature area number {n}."\n'
+        for n in range(40)
+    )
+    return _make_repo(tmp_path, {**GOVERNED_FILES, "structure.toml": STRUCTURE_TOML + dirs})
+
+
+@pytest.mark.parametrize("harness", [*JSON_HARNESSES, "check"])
+def test_max_chars_cuts_the_map_at_a_line_boundary_and_says_so(
+    tmp_path: Path, harness: str
+) -> None:
+    repo = _big_repo(tmp_path)
+    args = ["check", str(repo)] if harness == "check" else [harness]
+    payload = _start_payload(harness, repo)
+    _, full_output, _ = _run([*args, START, "--max-chars", "100000"], payload)
+    full_lines = _context_text(harness, full_output).splitlines()
+
+    code, output, err = _run([*args, START, "--max-chars", "600"], payload)
+
+    assert (code, err) == (0, "")
+    text = _context_text(harness, output).rstrip("\n")
+    assert len(text) <= 600
+    *kept, notice = text.splitlines()
+    assert 2 < len(kept) < len(full_lines)
+    assert kept == full_lines[: len(kept)]
+    assert "shortened" in notice
+    assert "`repo-lint --map --short`" in notice
+
+
+def test_max_chars_accepts_the_equals_form(tmp_path: Path) -> None:
+    repo = _big_repo(tmp_path)
+
+    code, output, _ = _run(["check", str(repo), START, "--max-chars=600"], raw_stdin="")
+
+    assert code == 0
+    assert len(output.rstrip("\n")) <= 600
+    assert "shortened" in output.splitlines()[-1]
+
+
+def test_default_cap_keeps_a_large_map_small(tmp_path: Path) -> None:
+    dirs = "".join(
+        f'\n[dirs."src/app/feature_area_{n:03d}"]\npurpose = "Feature area number {n}."\n'
+        for n in range(300)
+    )
+    repo = _make_repo(tmp_path, {**GOVERNED_FILES, "structure.toml": STRUCTURE_TOML + dirs})
+
+    code, output, _ = _run(["claude", START], _start_payload("claude", repo))
+
+    assert code == 0
+    text = _context_text("claude", output)
+    assert len(text) <= hook.DEFAULT_MAX_CHARS == 4000
+    assert "shortened" in text.splitlines()[-1]
+
+
+def test_a_cap_too_small_for_any_map_line_leaves_only_the_notice(tmp_path: Path) -> None:
+    repo = _governed_repo(tmp_path)
+
+    code, output, _ = _run(["check", str(repo), START, "--max-chars", "1"], raw_stdin="")
+
+    assert code == 0
+    (notice,) = output.splitlines()
+    assert "shortened" in notice and "`repo-lint --map --short`" in notice
+
+
+@pytest.mark.parametrize("value", ["0", "-5", "many", ""])
+def test_invalid_max_chars_is_an_error_in_check_mode(tmp_path: Path, value: str) -> None:
+    repo = _governed_repo(tmp_path)
+
+    code, output, err = _run(["check", str(repo), START, f"--max-chars={value}"], raw_stdin="")
+
+    assert (code, output) == (2, "")
+    assert err.startswith("Error: --max-chars")
+
+
+def test_missing_max_chars_value_is_an_error_in_check_mode(tmp_path: Path) -> None:
+    repo = _governed_repo(tmp_path)
+
+    code, output, err = _run(["check", str(repo), START, "--max-chars"], raw_stdin="")
+
+    assert (code, output) == (2, "")
+    assert err.startswith("Error: --max-chars")
+
+
+@pytest.mark.parametrize("harness", JSON_HARNESSES)
+@pytest.mark.parametrize("value", ["0", "-5", "many"])
+def test_invalid_max_chars_fails_open_in_json_harnesses(
+    tmp_path: Path, harness: str, value: str
+) -> None:
+    repo = _governed_repo(tmp_path)
+
+    result = _run([harness, START, "--max-chars", value], _start_payload(harness, repo))
+
+    assert result == (0, "", "")
+
+
+@pytest.mark.parametrize("harness", JSON_HARNESSES)
+@pytest.mark.parametrize("raw_stdin", ["", "   \n", "{not json", "[1, 2]", '"text"', "null"])
+def test_malformed_stdin_fails_open(harness: str, raw_stdin: str) -> None:
+    assert _run([harness, START], raw_stdin=raw_stdin) == (0, "", "")
+
+
+@pytest.mark.parametrize("args", [[START], ["unknown", START]])
+def test_unknown_or_missing_harness_fails_open(tmp_path: Path, args: list[str]) -> None:
+    repo = _governed_repo(tmp_path)
+
+    assert _run(args, _start_payload("claude", repo)) == (0, "", "")
+
+
+def test_invalid_structure_toml_fails_open(tmp_path: Path) -> None:
+    repo = _governed_repo(tmp_path)
+    _write(repo, "structure.toml", "[roots\nallowed = ")
+
+    assert _run(["claude", START], _start_payload("claude", repo)) == (0, "", "")
+    assert _run(["check", str(repo), START], raw_stdin="") == (0, "", "")
+
+
+def test_unexpected_internal_error_fails_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _governed_repo(tmp_path)
+
+    def _boom(*_args: object, **_kwargs: object) -> str:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(hook, "render_structure_map", _boom)
+
+    for harness in JSON_HARNESSES:
+        assert _run([harness, START], _start_payload(harness, repo)) == (0, "", "")
+    assert _run(["check", str(repo), START], raw_stdin="") == (0, "", "")
+
+
+def test_missing_working_directory_fails_open(tmp_path: Path) -> None:
+    payload = _start_payload("claude", tmp_path / "gone" / "deeper")
+
+    assert _run(["claude", START], payload) == (0, "", "")
+
+
+def test_without_the_flag_the_stop_hook_runs_as_before(tmp_path: Path) -> None:
+    repo = _governed_repo(tmp_path)
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-m", "init")
+    _write(repo, "src/app/core_logic/utils.py", "x = 1\n")
+    stop_payload = {"hook_event_name": "Stop", "stop_hook_active": False, "cwd": str(repo)}
+
+    code, output, err = _run(["claude", "--no-ruff", "--no-ty"], stop_payload)
+
+    assert (code, err) == (0, "")
+    data = json.loads(output)
+    assert data["decision"] == "block"
+    assert "RL007" in data["reason"]
+
+    code, output, _ = _run(["check", str(repo), "--no-ruff", "--no-ty"], raw_stdin="")
+    assert code == 2
+    assert "RL007" in output
+
+
+def test_console_script_target_serves_both_events(tmp_path: Path) -> None:
+    repo = _governed_repo(tmp_path)
+
+    proc = subprocess.run(
+        [sys.executable, "-m", "repo_lint.entry_points.session_start_hook", "claude", START],
+        input=json.dumps(_start_payload("claude", repo)),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert (proc.returncode, proc.stderr) == (0, "")
+    _assert_is_short_map(_context_text("claude", proc.stdout))
