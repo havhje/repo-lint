@@ -6,7 +6,7 @@
 
 | Rule | Enforcer |
 |---|---|
-| `RL001`: Allowed roots, router boundaries, 1-line folder `purpose`, and anti-flatness cap (`<= 10` files) | `repo-lint --all` (`RL001`) |
+| `RL001`: Allowed roots, router boundaries, 1-line folder `purpose`, anti-flatness cap (`<= 10` files), and at least 2 modules per code folder | `repo-lint --all` (`RL001`) |
 | `RL002`: No loose `.py`/`.db` files at repo root; clean package layout | `repo-lint --all` (`RL002`) |
 | `RL003`: `CLAUDE.md` stays a symlink to `AGENTS.md` (or contains `@AGENTS.md`) | `repo-lint --all` (`RL003`) |
 | `RL004`: No decorative `# ----` banners, bare `# noqa`, or untracked `# HACK`/`# FIXME`/`# TEMPORARY` | `repo-lint --all` (`RL004`) |

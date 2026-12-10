@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 
 from repo_lint.data_models import (
@@ -149,11 +149,13 @@ def compute_diff_scope(root: Path, ref: str) -> DiffScope:
     )
 
 
-def _has_new_direct_code_file(dir_path: str, scope: DiffScope, spec: StructureSpec) -> bool:
+def _has_direct_code_file(
+    dir_path: str, candidates: Iterable[str], spec: StructureSpec
+) -> bool:
     norm_dir = normalize_rel_path(dir_path)
     code_extensions_lower = {ext.lower() for ext in spec.code_extensions}
 
-    for candidate in scope.new_files:
+    for candidate in candidates:
         norm_file = normalize_rel_path(candidate)
         if not norm_file or is_excluded(norm_file, spec):
             continue
@@ -190,7 +192,14 @@ def filter_diagnostics_for_diff(
             continue
 
         if diag.rule == "RL001" and diag.message.startswith("Flatness cap exceeded:"):
-            if _has_new_direct_code_file(norm_path, scope, effective_spec):
+            if _has_direct_code_file(norm_path, scope.new_files, effective_spec):
+                kept.append(diag)
+            continue
+
+        if diag.rule == "RL001" and diag.message.startswith("Too few code files:"):
+            if _has_direct_code_file(
+                norm_path, scope.new_files | scope.deleted_files, effective_spec
+            ):
                 kept.append(diag)
             continue
 

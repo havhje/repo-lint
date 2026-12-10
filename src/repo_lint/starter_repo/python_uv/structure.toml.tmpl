@@ -10,10 +10,13 @@ tests = "Automated pytest suite for {{package_name}}."
 
 [defaults]
 max_files_per_code_dir = 10
+min_files_per_code_dir = 2
 require_purpose = true
 
 [dirs."src/{{package_name}}"]
 purpose = "Primary implementation modules for {{package_name}}."
+# The starter package begins with one module; remove this line once it holds two.
+min_files = 1
 
 [lint]
 exclude = [".scratch", "dist", "build"]

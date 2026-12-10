@@ -61,10 +61,15 @@ def _format_import_chain(spec: StructureSpec) -> list[str]:
 
 def format_structure_map(spec: StructureSpec) -> str:
     """Render `StructureSpec` as a human-readable repository structure map."""
+    minimum = (
+        f"min_files_per_code_dir={spec.min_files_per_code_dir} "
+        if spec.min_files_per_code_dir > 1
+        else ""
+    )
     lines: list[str] = [
         "Repository structure map (structure.toml)",
         (
-            f"Defaults: max_files_per_code_dir={spec.max_files_per_code_dir} "
+            f"Defaults: max_files_per_code_dir={spec.max_files_per_code_dir} {minimum}"
             "(code files per implementation dir, excluding __init__.py and tests/docs/data/assets)"
         ),
     ]
@@ -94,6 +99,8 @@ def format_structure_map(spec: StructureSpec) -> str:
             tokens.append("[router]")
         if dspec is not None and dspec.max_files is not None:
             tokens.append(f"[max_files={dspec.max_files}]")
+        if dspec is not None and dspec.min_files is not None:
+            tokens.append(f"[min_files={dspec.min_files}]")
 
         purpose = ""
         if dspec is not None and dspec.purpose:

@@ -267,6 +267,57 @@ purpose = "Already over flatness cap on main."
     assert res_committed.diagnostics[0].message.startswith("Flatness cap exceeded:")
 
 
+def test_rl001_min_files_triggers_only_when_the_change_makes_the_folder(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _init_git_repo(
+        repo,
+        {
+            "structure.toml": """
+[roots]
+allowed = ["src"]
+
+[defaults]
+min_files_per_code_dir = 2
+require_purpose = false
+""",
+            "src/pkg/__init__.py": "",
+            "src/pkg/first_module.py": "A = 1\n",
+            "src/pkg/second_module.py": "B = 2\n",
+            "src/pkg/old_part/only_module.py": "C = 3\n",
+            "src/pkg/full_part/one_module.py": "D = 4\n",
+            "src/pkg/full_part/two_module.py": "E = 5\n",
+        },
+    )
+
+    _git(repo, "checkout", "-b", "feature")
+    # Editing the lone file of a folder that was already below the minimum MUST NOT fail.
+    (repo / "src" / "pkg" / "old_part" / "only_module.py").write_text("C = 30\n", encoding="utf-8")
+    (repo / "src" / "pkg" / "old_part" / "notes.md").write_text("# Notes\n", encoding="utf-8")
+    _commit_all(repo, "edit the lone module")
+    assert run_lint(repo, diff_ref="main", rules=["RL001"]).diagnostics == ()
+
+    # Moving one file into a new sub-folder MUST trigger, untracked and committed.
+    new_part = repo / "src" / "pkg" / "new_part"
+    new_part.mkdir()
+    (repo / "src" / "pkg" / "second_module.py").rename(new_part / "second_module.py")
+    res_untracked = run_lint(repo, diff_ref="main", rules=["RL001"])
+    assert [(d.path, d.line) for d in res_untracked.diagnostics] == [("src/pkg/new_part", 1)]
+    assert res_untracked.diagnostics[0].message.startswith("Too few code files:")
+    assert res_untracked.has_errors is True
+
+    _commit_all(repo, "move a module into its own folder")
+    res_committed = run_lint(repo, diff_ref="main", rules=["RL001"])
+    assert [d.path for d in res_committed.diagnostics] == ["src/pkg/new_part"]
+
+    # Deleting a code file so a folder drops below the minimum MUST trigger too.
+    _git(repo, "checkout", "-b", "shrink", "main")
+    (repo / "src" / "pkg" / "full_part" / "two_module.py").unlink()
+    _commit_all(repo, "remove a module")
+    res_shrunk = run_lint(repo, diff_ref="main", rules=["RL001"])
+    assert [d.path for d in res_shrunk.diagnostics] == ["src/pkg/full_part"]
+
+
 def test_rl003_deleted_agents_and_rl002_deleted_tests_dir(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     repo.mkdir()

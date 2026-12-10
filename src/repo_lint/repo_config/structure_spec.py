@@ -173,6 +173,11 @@ def _parse_dirs(dirs_table: dict[str, Any]) -> dict[str, DirSpec]:
             if "max_files" in raw_entry
             else None
         )
+        min_files = (
+            _expect_pos_int(raw_entry["min_files"], f"{ctx}.min_files")
+            if "min_files" in raw_entry
+            else None
+        )
 
         file_pattern: str | None = None
         if "file_pattern" in raw_entry:
@@ -201,6 +206,7 @@ def _parse_dirs(dirs_table: dict[str, Any]) -> dict[str, DirSpec]:
             allow_files=allow_files,
             allowed_subdirs=allowed_subdirs,
             max_files=max_files,
+            min_files=min_files,
             file_pattern=file_pattern,
             subdir_pattern=subdir_pattern,
         )
@@ -324,6 +330,13 @@ def load_structure_spec(root: Path) -> StructureSpec | None:
         )
         if "max_files_per_code_dir" in defaults_table
         else 10
+    )
+    min_files_per_code_dir = (
+        _expect_pos_int(
+            defaults_table["min_files_per_code_dir"], "[defaults].min_files_per_code_dir"
+        )
+        if "min_files_per_code_dir" in defaults_table
+        else 1
     )
     require_purpose = (
         _expect_bool(defaults_table["require_purpose"], "[defaults].require_purpose")
@@ -478,6 +491,7 @@ def load_structure_spec(root: Path) -> StructureSpec | None:
         root_purpose_depths=root_purpose_depths,
         facets=facets,
         max_files_per_code_dir=max_files_per_code_dir,
+        min_files_per_code_dir=min_files_per_code_dir,
         require_purpose=require_purpose,
         code_extensions=code_extensions,
         dirs=dirs,
