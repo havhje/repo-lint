@@ -12,6 +12,7 @@ from repo_lint.data_models import (
     ConfigError,
     DirSpec,
     FindingLevel,
+    InnerOrderSpec,
     LayerSpec,
     StructureSpec,
 )
@@ -238,6 +239,32 @@ def _check_min_not_above_max(dirs: dict[str, DirSpec], default_min: int, default
         )
 
 
+def _parse_inner_orders(layers_table: dict[str, Any]) -> dict[str, InnerOrderSpec]:
+    inside: dict[str, InnerOrderSpec] = {}
+    for unit, raw_inner in _expect_table(layers_table, "inside", "layers.inside").items():
+        if not isinstance(unit, str) or not unit:
+            raise ConfigError("[layers.inside] keys in structure.toml must be non-empty strings.")
+        context = f'layers.inside."{unit}"'
+        if not isinstance(raw_inner, dict):
+            raise ConfigError(f"[{context}] in structure.toml must be a TOML table.")
+        order: dict[str, int] = {}
+        for member, rank in _expect_table(raw_inner, "order", f"{context}.order").items():
+            if not isinstance(member, str) or not member:
+                raise ConfigError(
+                    f"[{context}.order] keys in structure.toml must be non-empty strings."
+                )
+            order[member] = _expect_int(rank, f"[{context}.order].{member}")
+        inside[unit] = InnerOrderSpec(
+            order=order,
+            require_all_units=(
+                _expect_bool(raw_inner["require_all_units"], f"[{context}].require_all_units")
+                if "require_all_units" in raw_inner
+                else False
+            ),
+        )
+    return inside
+
+
 def _parse_layers(layers_table: dict[str, Any]) -> LayerSpec:
     package = (
         _expect_str(layers_table["package"], "[layers].package")
@@ -309,6 +336,7 @@ def _parse_layers(layers_table: dict[str, Any]) -> LayerSpec:
         detect_cycles=detect_cycles,
         public_only=public_only,
         public=public,
+        inside=_parse_inner_orders(layers_table),
     )
 
 

@@ -12,6 +12,11 @@ from repo_lint.data_models import (
     UnitImportEdge,
     UnitImportGraph,
 )
+from repo_lint.lint_rules.folder_imports_rule import (
+    ModuleFile,
+    check_file_loops,
+    check_inner_orders,
+)
 from repo_lint.lint_rules.public_interface_rule import (
     UnitImports,
     check_public_interface,
@@ -450,6 +455,50 @@ def _check_public_only(
     return check_public_interface(root, sources, pkg_name, layers)
 
 
+def _folder_module_files(
+    root: Path, spec: StructureSpec, unit_files: list[_SourceUnitFile], pkg_name: str | None
+) -> list[ModuleFile]:
+    """Return every unit file with its module path, plus the package's own `__init__.py`."""
+    if pkg_name is None:
+        return [
+            ModuleFile(
+                abs_path=source_file.abs_path,
+                rel_path=source_file.rel_path,
+                import_root=f"packages/{source_file.unit}/src",
+                module_parts=Path(source_file.rel_path).with_suffix("").parts[3:],
+                unit=source_file.unit,
+                unit_depth=1,
+            )
+            for source_file in unit_files
+        ]
+
+    module_files = [
+        ModuleFile(
+            abs_path=source_file.abs_path,
+            rel_path=source_file.rel_path,
+            import_root="src",
+            module_parts=(pkg_name, *source_file.pkg_parts, source_file.abs_path.stem),
+            unit=source_file.unit,
+            unit_depth=2,
+        )
+        for source_file in unit_files
+    ]
+    package_init = root / "src" / pkg_name / "__init__.py"
+    rel_init = normalize_rel_path(package_init, root=root)
+    if package_init.is_file() and not is_excluded(rel_init, spec):
+        module_files.append(
+            ModuleFile(
+                abs_path=package_init,
+                rel_path=rel_init,
+                import_root="src",
+                module_parts=(pkg_name, "__init__"),
+                unit="",
+                unit_depth=2,
+            )
+        )
+    return module_files
+
+
 def check_rl005(root: Path, spec: StructureSpec | None) -> list[Diagnostic]:
     """Enforce one-way imports between units: no loops, plus the declared `[layers]` order."""
     effective_spec = spec if spec is not None else StructureSpec()
@@ -521,5 +570,13 @@ def check_rl005(root: Path, spec: StructureSpec | None) -> list[Diagnostic]:
 
     if layers.public_only:
         diagnostics.extend(_check_public_only(root, unit_files, pkg_name, layers))
+
+    if layers.detect_cycles or layers.inside:
+        module_files = _folder_module_files(root, effective_spec, unit_files, pkg_name)
+        if layers.detect_cycles:
+            unit_folder = f"src/{pkg_name}" if pkg_name is not None else None
+            diagnostics.extend(check_file_loops(module_files, unit_folder))
+        if layers.inside:
+            diagnostics.extend(check_inner_orders(module_files, layers))
 
     return diagnostics

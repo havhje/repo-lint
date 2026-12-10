@@ -55,16 +55,47 @@ def _public_names_note(unit: str, graph: UnitImportGraph | None) -> str:
     return f" ({count} public name{'' if count == 1 else 's'})"
 
 
+def _chain_units(spec: StructureSpec) -> list[tuple[str, int | None]]:
+    """Units of the import chain top to bottom, then unranked units with an inner order."""
+    if spec.layers is None:
+        return []
+    order = spec.layers.order
+    ranked = sorted(order.items(), key=lambda item: (-item[1], item[0]))
+    unranked = sorted(unit for unit in spec.layers.inside if unit not in order)
+    return [*ranked, *((unit, None) for unit in unranked)]
+
+
+def _inner_order(unit: str, spec: StructureSpec) -> list[tuple[str, int]]:
+    """Members of `[layers.inside."<unit>".order]`, top to bottom."""
+    inner = spec.layers.inside.get(unit) if spec.layers is not None else None
+    if inner is None:
+        return []
+    return sorted(inner.order.items(), key=lambda item: (-item[1], item[0]))
+
+
 def _format_import_chain(spec: StructureSpec, graph: UnitImportGraph | None = None) -> list[str]:
-    if spec.layers is None or not spec.layers.order:
+    chain = _chain_units(spec)
+    if not chain:
         return []
     lines = ["", "Import chain ([layers.order]; a unit may import only units listed below it):"]
-    ranked = sorted(spec.layers.order.items(), key=lambda item: (-item[1], item[0]))
-    for unit, rank in ranked:
+    for unit, rank in chain:
         purpose = _unit_purpose(unit, spec)
         label = unit + _public_names_note(unit, graph)
-        lines.append(f"  {rank}  {label}" + (f" \u2014 {purpose}" if purpose else ""))
+        mark = "-" if rank is None else rank
+        lines.append(f"  {mark}  {label}" + (f" \u2014 {purpose}" if purpose else ""))
+        inner_lines = [f"       {low}  {member}" for member, low in _inner_order(unit, spec)]
+        lines.extend(inner_lines)
     return lines
+
+
+def _chain_entry(unit: str, rank: int | None, spec: StructureSpec) -> dict[str, object]:
+    entry: dict[str, object] = {"unit": unit, "rank": rank, "purpose": _unit_purpose(unit, spec)}
+    if spec.layers is not None and unit in spec.layers.inside:
+        entry["inside"] = [
+            {"member": member, "rank": inner_rank}
+            for member, inner_rank in _inner_order(unit, spec)
+        ]
+    return entry
 
 
 def _node_purpose(node_path: str, spec: StructureSpec) -> str:
@@ -196,7 +227,6 @@ def format_structure_map(
 
 def structure_map_to_dict(spec: StructureSpec, graph: UnitImportGraph) -> dict[str, object]:
     """Return the structure map and unit import graph as JSON-ready data."""
-    order = spec.layers.order if spec.layers is not None else {}
     return {
         "directories": [
             {
@@ -206,10 +236,7 @@ def structure_map_to_dict(spec: StructureSpec, graph: UnitImportGraph) -> dict[s
             }
             for node_path, _depth, _children in _tree_nodes(spec)
         ],
-        "import_chain": [
-            {"unit": unit, "rank": rank, "purpose": _unit_purpose(unit, spec)}
-            for unit, rank in sorted(order.items(), key=lambda item: (-item[1], item[0]))
-        ],
+        "import_chain": [_chain_entry(unit, rank, spec) for unit, rank in _chain_units(spec)],
         "graph": {
             "units": [
                 {

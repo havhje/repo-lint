@@ -74,3 +74,27 @@ lint_rules = 2
 lint_run = 3
 starter_repo = 3
 entry_points = 4
+
+# Import direction inside a unit: a module may only import siblings with a lower number.
+[layers.inside."repo_config"]
+require_all_units = true
+
+[layers.inside."repo_config".order]
+path_exclusions = 0
+unit_exports = 0
+structure_spec = 1
+structure_map = 2
+
+[layers.inside."lint_run"]
+require_all_units = true
+
+[layers.inside."lint_run".order]
+changed_lines_filter = 0
+tool_diff_checks = 0
+rule_runner = 1
+
+# Only the RL005 modules import each other; the other rule modules stay unlisted.
+[layers.inside."lint_rules".order]
+folder_imports_rule = 0
+public_interface_rule = 0
+import_layers_rule = 1

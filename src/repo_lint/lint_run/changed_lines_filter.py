@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 import subprocess
 from collections.abc import Iterable, Sequence
+from dataclasses import replace
 from pathlib import Path
 
 from repo_lint.data_models import (
@@ -204,6 +205,13 @@ def filter_diagnostics_for_diff(
                 norm_path in scope.changed_lines and diag.line in scope.changed_lines[norm_path]
             ):
                 kept.append(diag)
+                continue
+            for other_path, other_line in diag.also_at:
+                if other_path in scope.untracked_files or (
+                    other_line in scope.changed_lines.get(other_path, ())
+                ):
+                    kept.append(replace(diag, path=other_path, line=other_line))
+                    break
             continue
 
         if diag.rule == "RL001" and diag.message.startswith("Flatness cap exceeded:"):

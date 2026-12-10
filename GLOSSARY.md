@@ -25,7 +25,7 @@ A vague, non-domain file stem or directory name (such as `utils`, `helpers`, `co
 _Avoid_: Bad name, generic file.
 
 **Layer boundary**:
-A declarative import constraint in `[layers]` specifying which sibling packages or subpackages a module is permitted to import, preventing circular or upward dependencies.
+A declarative import constraint in `[layers]` specifying which sibling packages or subpackages a module is permitted to import, preventing circular or upward dependencies. `[layers.inside."<unit>".order]` declares the same kind of order for the direct children of one unit.
 _Avoid_: Import whitelist.
 
 **Public interface**:
