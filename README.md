@@ -40,12 +40,13 @@ By default, `repo-lint` targets the current working directory (`--root` override
 |---|---|
 | `repo-lint` / `repo-lint --all` | Run all selected rules across the repository (default mode). |
 | `repo-lint --diff GIT_REF` | Run the **diff ratchet** against `git merge-base <GIT_REF> HEAD` so only touched/added code fails. |
-| `repo-lint --map` | Print the human-readable repository tree and folder purposes from `structure.toml`. |
+| `repo-lint --map` | Print the human-readable repository tree and folder purposes from `structure.toml`, plus which units each unit uses and is used by. See [Structure map](#structure-map---map). |
+| `--short` | With `--map`: print only the tree with purposes and the per-unit `uses` / `used by` lines (requires `--map`). |
 | `--check-ruff-diff` | Run `ruff check` on diff-scoped Python files and report findings on changed/untracked lines (requires `--diff`). Respects `pyproject.toml` ignores and `[lint].ruff_extend_select`. |
 | `--check-ty-diff` | Run `ty check` on diff-scoped Python files and report `error` findings on changed/untracked lines (requires `--diff`). |
 | `--report-only` | Print findings as usual (errors and advice), but exit `0` instead of `1` when findings exist (still exits `2` on config/CLI/tool errors). |
 | `--rules LIST` | Comma-separated subset of rules to run (e.g. `--rules RL001,RL004`). |
-| `--json` | Emit structured JSON output (`mode`, `root`, `rules`, `total`, `counts`, `diagnostics`, plus optional `ruff_diff` / `ty_diff`). Each diagnostic carries `rule`, `path`, `line`, `message`, `fix`, and `level` (`"error"` or `"advice"`); `total` and `counts` count both levels, while `error_total` and `advice_total` count each level. Use the exit code to decide whether a run failed; `error_total` is the number of rule errors and does not include `ruff_diff` / `ty_diff` results. |
+| `--json` | Emit structured JSON output (`mode`, `root`, `rules`, `total`, `counts`, `diagnostics`, plus optional `ruff_diff` / `ty_diff`). Each diagnostic carries `rule`, `path`, `line`, `message`, `fix`, and `level` (`"error"` or `"advice"`); `total` and `counts` count both levels, while `error_total` and `advice_total` count each level. Use the exit code to decide whether a run failed; `error_total` is the number of rule errors and does not include `ruff_diff` / `ty_diff` results. With `--map`, emits the map as JSON instead (`mode`, `root`, `directories`, `import_chain`, `graph`). |
 | `--root PATH` | Target repository root (defaults to the current working directory). |
 
 ### Subcommand `init`
@@ -67,13 +68,68 @@ repo-lint init [--root PATH] [--package-name NAME] [--dry-run] [--profile python
 |---|---|
 | `0` | Clean run (`0` findings), a run whose only findings are `advice`, `--map` success, `init` success, or `--report-only` with findings. |
 | `1` | One or more `error` diagnostics or `--check-ruff-diff` / `--check-ty-diff` findings (without `--report-only`). |
-| `2` | Operational error printed to `stderr` (`Error: ...`): invalid CLI options, nonexistent `--root`, unknown `--rules`, missing `structure.toml` for `--map`, invalid `structure.toml` TOML/schema/regex, `--check-ruff-diff`/`--check-ty-diff` without `--diff`, unresolvable git ref, `git`/`ruff`/`ty` execution failure, or invalid `init` arguments. |
+| `2` | Operational error printed to `stderr` (`Error: ...`): invalid CLI options, nonexistent `--root`, unknown `--rules`, missing `structure.toml` for `--map`, invalid `structure.toml` TOML/schema/regex, `--check-ruff-diff`/`--check-ty-diff` without `--diff`, `--short` without `--map`, unresolvable git ref, `git`/`ruff`/`ty` execution failure, or invalid `init` arguments. |
+
+## Structure map (`--map`)
+
+`repo-lint --map` prints the folder tree with purposes, the declared import chain (`[layers.order]`), and the imports that actually exist between units. The units and imports come from the same import graph `RL005` builds: workspace packages (`packages/*/src`) or the units of a single package (`src/<pkg>/<unit>`). `[layers]` is not needed for the graph. When no Python package is found, the map has no unit section.
+
+```text
+$ repo-lint --map --short
+src/ — Source packages.
+  app/
+    entry_points/ — Ways in.
+    core_logic/ — The work.
+
+Unit imports (uses / used by; numbers count import statements):
+  entry_points [no importers]
+    uses: core_logic (2), data_models (1)
+  core_logic (3 public names)
+    uses: data_models (1)
+    used by: entry_points (2)
+  data_models [imports nothing]
+    used by: core_logic (1), entry_points (1)
+```
+
+- `uses` lists the units a unit imports; `used by` lists the units that import it. The number is how many import statements make up that link.
+- `[no importers]` marks a unit that no other unit in the graph imports. That is normal for an entry point; elsewhere it is worth a look, but check the workspace note below before calling it dead code. `[imports nothing]` marks a unit that imports no other unit.
+- `(3 public names)` is the number of names in the unit's `__all__`. It is shown for every unit whose interface file (`__init__.py`, or the module itself for a top-level module unit) defines an `__all__` that can be read without running the code, whether or not `[layers].public_only` is set, and also on the unit's import chain line in the full map. A unit without a readable `__all__` shows no count. See [Public interface of a unit](#public-interface-of-a-unit).
+- Units are listed top of the import chain first; units without a place in `[layers.order]` follow by name. Without `[layers.order]`, all units are listed by name.
+- The graph covers units that have Python source files. A unit that is only named in `[layers.order]` shows in the import chain but not in the graph, and imports of it are not counted. Between units that do have files, imports that break the layer order are in the graph too; `RL005` reports them.
+- Workspace packages are matched by directory name. A package directory with a hyphen (`packages/core-lib`, imported as `core_lib`) shows as isolated unless you set `core_lib = "core-lib"` under `[layers.module_map]`.
+- `--map` without `--short` prints the same tree, plus the header, defaults, facets, the import chain, and both lines for every unit (`uses: (none)` / `used by: (none)` where empty). `--short` leaves the empty lines out and is meant for an agent's context.
+
+`repo-lint --map --json` emits the map as JSON (`--short` makes no difference here). Before this, `--map --json` printed the text map. The example is shortened to one entry per list:
+
+```json
+{
+  "mode": "map",
+  "root": "/path/to/repo",
+  "directories": [
+    {"path": "src", "purpose": "Source packages.", "router": false}
+  ],
+  "import_chain": [
+    {"unit": "entry_points", "rank": 2, "purpose": "Ways in."}
+  ],
+  "graph": {
+    "units": [
+      {"unit": "entry_points", "purpose": "Ways in.", "public_names": null, "uses": ["core_logic", "data_models"], "used_by": []},
+      {"unit": "core_logic", "purpose": "The work.", "public_names": 3, "uses": ["data_models"], "used_by": ["entry_points"]}
+    ],
+    "edges": [
+      {"from": "entry_points", "to": "core_logic", "imports": 2}
+    ]
+  }
+}
+```
+
+The JSON map is a subset of the text map: it does not yet carry defaults, facets, or per-directory `max_files` / `min_files` / allowed subdirectories. `graph.edges` holds one entry per pair of units, sorted by `from` then `to`. `public_names` is the number of names in the unit's `__all__`, or `null` when the unit has no readable `__all__`. `import_chain` is empty without `[layers.order]`, and `graph.units` and `graph.edges` are empty when no Python package is found.
 
 ## Rule catalog (`RL001`–`RL007`)
 
 | Rule | Title | What it checks |
 |---|---|---|
-| `RL001` | Structure specification, router boundaries, and anti-flatness cap | Flags unauthorized top-level directories outside `[roots].allowed`, loose files or unauthorized subdirectories inside **router directories**, missing 1-line `purpose` on governed directories, and implementation directories exceeding the **anti-flatness cap** (`max_files_per_code_dir`, default `10`). Silent no-op when `structure.toml` is absent. |
+| `RL001` | Structure specification, router boundaries, and anti-flatness cap | Flags unauthorized top-level directories outside `[roots].allowed`, loose files or unauthorized subdirectories inside **router directories**, missing 1-line `purpose` on governed directories, implementation directories exceeding the **anti-flatness cap** (`max_files_per_code_dir`, default `10`; the fix offers merging pass-through modules, splitting into a named sub-package, or setting `max_files`), and, when `min_files_per_code_dir` is above its default of `1`, code directories with fewer code files than that minimum and no sub-directory with code (**router directories**, directories that only hold sub-directories, and directories without code files are exempt; the fix offers merging the folder into its parent, moving related modules into it, or setting `min_files`). Under `--diff` the minimum is reported when the change adds or removes code files in or under the folder: an untouched old one-file folder stays quiet, and a touched folder that is still below the minimum is reported. A root that holds a single script needs `min_files = 1`. A minimum above the maximum for the same directory is a configuration error. Silent no-op when `structure.toml` is absent. |
 | `RL002` | Root and package layout hygiene | Flags loose `.py` or `.db` files at repository root (unless listed in `[layout].allow_root_files`) and verifies declared `[layout].package_roots` contain `pyproject.toml`, `src/`, `tests/`, and no loose `.py` files directly inside the package root. |
 | `RL003` | `AGENTS.md` and `CLAUDE.md` parity | Ensures every `CLAUDE.md` has a sibling `AGENTS.md` and is either a valid symlink to `AGENTS.md` or a regular file containing `@AGENTS.md`. |
 | `RL004` | Python comment hygiene | Tokenizes Python comments (`tokenize.COMMENT`, ignoring strings/docstrings) and flags decorative `# ----`/`# ====`/`# ####` banners, bare `# noqa` without explicit rule codes, and untracked `# HACK`/`# FIXME`/`# TEMPORARY` comments lacking `#<num>` or a URL. |
@@ -141,6 +197,7 @@ layers = ["domain", "app", "infra"]
 # Repository-wide structural defaults
 [defaults]
 max_files_per_code_dir = 10
+min_files_per_code_dir = 1     # 1 = off; 2 flags a code folder that holds a single module
 require_purpose = true
 code_extensions = [".py", ".lua", ".ts", ".js", ".typ", ".sh"]
 
@@ -154,6 +211,7 @@ allowed_subdirs = ["adr", "guides"]
 [dirs."src/my_pkg/adapters"]
 purpose = "External protocol adapters."
 max_files = 6                  # overrides [defaults].max_files_per_code_dir
+min_files = 1                  # overrides [defaults].min_files_per_code_dir
 file_pattern = "^[a-z][a-z0-9_]*_adapter\\.py$"
 subdir_pattern = "^[a-z][a-z0-9_]*$"
 
@@ -235,7 +293,7 @@ Which names are public is decided by the unit's interface file: `__init__.py` fo
 
 `[layers.public]` lists deliberate exceptions: inner modules that other units may import directly. Entries are matched exactly (listing a sub-package does not open the modules inside it), and an entry for a unit or module that does not exist is ignored, like unknown units in `[layers.allow]`. A `[layers.module_map]` prefix is checked only when the mapped module lives in the repository. Attribute access after `import pkg.unit` (such as `pkg.unit.inner_module.run()`) is not checked. Under `--diff`, removing a name from `__all__` does not report existing importers on lines the diff does not touch; `--all` does.
 
-With `public_only` on, `repo-lint --map` shows the number of public names next to each unit that defines a readable `__all__`, for example `2  lint_rules (5 public names) — purpose`.
+`repo-lint --map` shows the number of public names next to each unit that defines a readable `__all__`, for example `core_logic (3 public names)`, with or without `public_only`; see [Structure map](#structure-map---map).
 
 ### Linting dot-folders
 

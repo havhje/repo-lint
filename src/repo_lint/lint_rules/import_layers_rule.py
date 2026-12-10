@@ -1,11 +1,22 @@
 from __future__ import annotations
 
 import ast
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from repo_lint.data_models import Diagnostic, LayerSpec, StructureSpec
-from repo_lint.lint_rules.public_interface_rule import UnitImports, check_public_interface
+from repo_lint.data_models import (
+    Diagnostic,
+    LayerSpec,
+    StructureSpec,
+    UnitImportEdge,
+    UnitImportGraph,
+)
+from repo_lint.lint_rules.public_interface_rule import (
+    UnitImports,
+    check_public_interface,
+    count_unit_public_names,
+)
 from repo_lint.repo_config import is_excluded, is_skipped_dir_name, normalize_rel_path
 
 
@@ -274,7 +285,7 @@ def _parse_import_nodes(source_file: _SourceUnitFile) -> list[ast.Import | ast.I
     try:
         text = source_file.abs_path.read_text(encoding="utf-8")
         tree = ast.parse(text, filename=str(source_file.abs_path))
-    except (OSError, UnicodeDecodeError, SyntaxError):
+    except (OSError, UnicodeDecodeError, SyntaxError, RecursionError, MemoryError, ValueError):
         return []
     import_nodes = [
         node for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom))
@@ -337,14 +348,13 @@ def _find_cycle(graph: dict[str, dict[str, tuple[str, int]]]) -> list[str] | Non
     return None
 
 
-def _check_import_cycles(
+def _iter_unit_imports(
     unit_files: list[_SourceUnitFile],
     pkg_name: str | None,
     layers: LayerSpec,
-    declared_units: set[str],
-) -> list[Diagnostic]:
+) -> Iterator[tuple[_SourceUnitFile, ast.Import | ast.ImportFrom, str]]:
+    """Yield `(file, import node, target unit)` for every import of another known unit."""
     known_units = {source_file.unit for source_file in unit_files}
-    graph: dict[str, dict[str, tuple[str, int]]] = {}
     for source_file in sorted(unit_files, key=lambda f: f.rel_path):
         for node in _parse_import_nodes(source_file):
             for target_unit in _resolve_import_targets(
@@ -356,16 +366,51 @@ def _check_import_cycles(
             ):
                 if target_unit == source_file.unit or target_unit not in known_units:
                     continue
-                if (
-                    source_file.unit in declared_units
-                    and target_unit in declared_units
-                    and not _is_import_allowed(source_file.unit, target_unit, layers)
-                ):
-                    # Already reported as a layer boundary violation.
-                    continue
-                graph.setdefault(source_file.unit, {}).setdefault(
-                    target_unit, (source_file.rel_path, node.lineno)
-                )
+                yield source_file, node, target_unit
+
+
+def build_unit_import_graph(root: Path, spec: StructureSpec) -> UnitImportGraph:
+    """Return the units RL005 sees under `root` and the imports between them, with counts.
+
+    Works without `[layers]`. The graph is empty when no Python package is found.
+    """
+    layers = spec.layers if spec.layers is not None else LayerSpec()
+    pkg_name, unit_files = _collect_unit_files(root, spec, layers)
+
+    counts: dict[tuple[str, str], int] = {}
+    for source_file, _node, target_unit in _iter_unit_imports(unit_files, pkg_name, layers):
+        edge_key = (source_file.unit, target_unit)
+        counts[edge_key] = counts.get(edge_key, 0) + 1
+
+    units = sorted({source_file.unit for source_file in unit_files})
+    return UnitImportGraph(
+        units=tuple(units),
+        public_names=count_unit_public_names(root, units, pkg_name, layers),
+        edges=tuple(
+            UnitImportEdge(source=source, target=target, count=count)
+            for (source, target), count in sorted(counts.items())
+        ),
+    )
+
+
+def _check_import_cycles(
+    unit_files: list[_SourceUnitFile],
+    pkg_name: str | None,
+    layers: LayerSpec,
+    declared_units: set[str],
+) -> list[Diagnostic]:
+    graph: dict[str, dict[str, tuple[str, int]]] = {}
+    for source_file, node, target_unit in _iter_unit_imports(unit_files, pkg_name, layers):
+        if (
+            source_file.unit in declared_units
+            and target_unit in declared_units
+            and not _is_import_allowed(source_file.unit, target_unit, layers)
+        ):
+            # Already reported as a layer boundary violation.
+            continue
+        graph.setdefault(source_file.unit, {}).setdefault(
+            target_unit, (source_file.rel_path, node.lineno)
+        )
 
     diagnostics: list[Diagnostic] = []
     while (cycle := _find_cycle(graph)) is not None:

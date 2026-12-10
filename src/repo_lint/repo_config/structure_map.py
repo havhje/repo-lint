@@ -1,10 +1,7 @@
 from __future__ import annotations
 
-from pathlib import Path
-
-from repo_lint.data_models import StructureSpec
+from repo_lint.data_models import StructureSpec, UnitImportGraph
 from repo_lint.repo_config.structure_spec import is_declared_router
-from repo_lint.repo_config.unit_exports import count_public_names
 
 VALID_NAMING_CASES: frozenset[str] = frozenset({"snake_case", "kebab-case", "none", "any"})
 PURPOSE_EXEMPT_DIR_NAMES: frozenset[str] = frozenset({"tests", "docs"})
@@ -51,37 +48,130 @@ def _unit_purpose(unit: str, spec: StructureSpec) -> str:
     return ""
 
 
-def _public_names_note(unit: str, spec: StructureSpec, root: Path | None) -> str:
-    if root is None or spec.layers is None or not spec.layers.public_only:
-        return ""
-    count = count_public_names(root, spec, unit)
+def _public_names_note(unit: str, graph: UnitImportGraph | None) -> str:
+    count = graph.public_names.get(unit) if graph is not None else None
     if count is None:
         return ""
     return f" ({count} public name{'' if count == 1 else 's'})"
 
 
-def _format_import_chain(spec: StructureSpec, root: Path | None = None) -> list[str]:
+def _format_import_chain(spec: StructureSpec, graph: UnitImportGraph | None = None) -> list[str]:
     if spec.layers is None or not spec.layers.order:
         return []
     lines = ["", "Import chain ([layers.order]; a unit may import only units listed below it):"]
     ranked = sorted(spec.layers.order.items(), key=lambda item: (-item[1], item[0]))
     for unit, rank in ranked:
         purpose = _unit_purpose(unit, spec)
-        label = unit + _public_names_note(unit, spec, root)
+        label = unit + _public_names_note(unit, graph)
         lines.append(f"  {rank}  {label}" + (f" \u2014 {purpose}" if purpose else ""))
     return lines
 
 
-def format_structure_map(spec: StructureSpec, root: Path | None = None) -> str:
+def _node_purpose(node_path: str, spec: StructureSpec) -> str:
+    dspec = spec.dirs.get(node_path)
+    if dspec is not None and dspec.purpose:
+        return dspec.purpose
+    if "/" not in node_path:
+        return spec.root_purposes.get(node_path, "")
+    return ""
+
+
+def _tree_nodes(spec: StructureSpec) -> list[tuple[str, int, list[str]]]:
+    """Return `(path, depth, child paths)` for every map node, parents before children."""
+    top_roots, children_by_parent = _collect_children_by_parent(spec)
+    nodes: list[tuple[str, int, list[str]]] = []
+
+    def _visit(node_path: str, depth: int) -> None:
+        child_paths = children_by_parent.get(node_path, [])
+        nodes.append((node_path, depth, child_paths))
+        for child_path in child_paths:
+            _visit(child_path, depth + 1)
+
+    for root_name in top_roots:
+        _visit(root_name, 0)
+    return nodes
+
+
+def _format_tree(spec: StructureSpec) -> list[str]:
+    lines: list[str] = []
+    for node_path, depth, child_paths in _tree_nodes(spec):
+        indent = "  " * depth
+        leaf = node_path.rsplit("/", 1)[-1]
+        dspec = spec.dirs.get(node_path)
+        child_names = {child.rsplit("/", 1)[-1] for child in child_paths}
+
+        tokens: list[str] = [f"{indent}{leaf}/"]
+        if is_declared_router(dspec):
+            tokens.append("[router]")
+        if dspec is not None and dspec.max_files is not None:
+            tokens.append(f"[max_files={dspec.max_files}]")
+        if dspec is not None and dspec.min_files is not None:
+            tokens.append(f"[min_files={dspec.min_files}]")
+
+        purpose = _node_purpose(node_path, spec)
+        if purpose:
+            tokens.append(f"\u2014 {purpose}")
+
+        if dspec is not None and dspec.allowed_subdirs:
+            if not set(dspec.allowed_subdirs).issubset(child_names):
+                tokens.append(f"(allowed: {', '.join(dspec.allowed_subdirs)})")
+
+        lines.append(" ".join(tokens))
+    return lines
+
+
+def _ordered_units(spec: StructureSpec, graph: UnitImportGraph) -> list[str]:
+    """Units top of the import chain first; units without a rank follow by name."""
+    order = spec.layers.order if spec.layers is not None else {}
+    return sorted(graph.units, key=lambda unit: (unit not in order, -order.get(unit, 0), unit))
+
+
+def _format_unit_imports(
+    spec: StructureSpec, graph: UnitImportGraph, *, short: bool = False
+) -> list[str]:
+    if not graph.units:
+        return []
+    lines = ["Unit imports (uses / used by; numbers count import statements):"]
+    for unit in _ordered_units(spec, graph):
+        uses = [f"{edge.target} ({edge.count})" for edge in graph.edges if edge.source == unit]
+        used_by = [f"{edge.source} ({edge.count})" for edge in graph.edges if edge.target == unit]
+        marks = ("" if used_by else " [no importers]") + ("" if uses else " [imports nothing]")
+        lines.append(f"  {unit}{_public_names_note(unit, graph)}{marks}")
+        if uses or not short:
+            lines.append(f"    uses: {', '.join(uses) or '(none)'}")
+        if used_by or not short:
+            lines.append(f"    used by: {', '.join(used_by) or '(none)'}")
+    return lines
+
+
+def format_structure_map(
+    spec: StructureSpec,
+    graph: UnitImportGraph | None = None,
+    *,
+    short: bool = False,
+) -> str:
     """Render `StructureSpec` as a human-readable repository structure map.
 
-    With `root`, units that define `__all__` show their number of public names when
-    `[layers].public_only` is on.
+    With `graph`, each unit also gets a `uses` / `used by` line, and its number of public
+    names when it defines `__all__`. `short` keeps only the
+    tree with purposes and those unit lines, and leaves out a line that would say `(none)`.
     """
+    unit_lines = _format_unit_imports(spec, graph, short=short) if graph is not None else []
+    tree_lines = _format_tree(spec)
+
+    if short:
+        separator = [""] if tree_lines and unit_lines else []
+        return "\n".join([*tree_lines, *separator, *unit_lines])
+
+    minimum = (
+        f"min_files_per_code_dir={spec.min_files_per_code_dir} "
+        if spec.min_files_per_code_dir > 1
+        else ""
+    )
     lines: list[str] = [
         "Repository structure map (structure.toml)",
         (
-            f"Defaults: max_files_per_code_dir={spec.max_files_per_code_dir} "
+            f"Defaults: max_files_per_code_dir={spec.max_files_per_code_dir} {minimum}"
             "(code files per implementation dir, excluding __init__.py and tests/docs/data/assets)"
         ),
     ]
@@ -94,42 +184,46 @@ def format_structure_map(spec: StructureSpec, root: Path | None = None) -> str:
         for facet_name, values in spec.facets.items():
             lines.append(f"  {facet_name}: {', '.join(values)}")
 
-    top_roots, children_by_parent = _collect_children_by_parent(spec)
-
-    if top_roots:
+    if tree_lines:
         lines.append("")
+    lines.extend(tree_lines)
 
-    def _render_node(node_path: str, depth: int) -> None:
-        indent = "  " * depth
-        leaf = node_path.rsplit("/", 1)[-1]
-        dspec = spec.dirs.get(node_path)
-        child_paths = children_by_parent.get(node_path, [])
-        child_names = {child.rsplit("/", 1)[-1] for child in child_paths}
-
-        tokens: list[str] = [f"{indent}{leaf}/"]
-        if is_declared_router(dspec):
-            tokens.append("[router]")
-        if dspec is not None and dspec.max_files is not None:
-            tokens.append(f"[max_files={dspec.max_files}]")
-
-        purpose = ""
-        if dspec is not None and dspec.purpose:
-            purpose = dspec.purpose
-        elif depth == 0:
-            purpose = spec.root_purposes.get(node_path, "")
-        if purpose:
-            tokens.append(f"\u2014 {purpose}")
-
-        if dspec is not None and dspec.allowed_subdirs:
-            if not set(dspec.allowed_subdirs).issubset(child_names):
-                tokens.append(f"(allowed: {', '.join(dspec.allowed_subdirs)})")
-
-        lines.append(" ".join(tokens))
-        for child_path in child_paths:
-            _render_node(child_path, depth + 1)
-
-    for root_name in top_roots:
-        _render_node(root_name, 0)
-
-    lines.extend(_format_import_chain(spec, root))
+    lines.extend(_format_import_chain(spec, graph))
+    if unit_lines:
+        lines.extend(["", *unit_lines])
     return "\n".join(lines)
+
+
+def structure_map_to_dict(spec: StructureSpec, graph: UnitImportGraph) -> dict[str, object]:
+    """Return the structure map and unit import graph as JSON-ready data."""
+    order = spec.layers.order if spec.layers is not None else {}
+    return {
+        "directories": [
+            {
+                "path": node_path,
+                "purpose": _node_purpose(node_path, spec),
+                "router": is_declared_router(spec.dirs.get(node_path)),
+            }
+            for node_path, _depth, _children in _tree_nodes(spec)
+        ],
+        "import_chain": [
+            {"unit": unit, "rank": rank, "purpose": _unit_purpose(unit, spec)}
+            for unit, rank in sorted(order.items(), key=lambda item: (-item[1], item[0]))
+        ],
+        "graph": {
+            "units": [
+                {
+                    "unit": unit,
+                    "purpose": _unit_purpose(unit, spec),
+                    "public_names": graph.public_names.get(unit),
+                    "uses": [e.target for e in graph.edges if e.source == unit],
+                    "used_by": [e.source for e in graph.edges if e.target == unit],
+                }
+                for unit in _ordered_units(spec, graph)
+            ],
+            "edges": [
+                {"from": edge.source, "to": edge.target, "imports": edge.count}
+                for edge in graph.edges
+            ],
+        },
+    }

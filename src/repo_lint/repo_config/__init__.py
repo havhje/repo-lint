@@ -9,7 +9,7 @@ from repo_lint.repo_config.path_exclusions import (
     is_skipped_dir_name,
     normalize_rel_path,
 )
-from repo_lint.repo_config.structure_map import format_structure_map
+from repo_lint.repo_config.structure_map import format_structure_map, structure_map_to_dict
 from repo_lint.repo_config.structure_spec import is_governed_structural_dir, load_structure_spec
 from repo_lint.repo_config.unit_exports import (
     UnitExports,
@@ -29,4 +29,5 @@ __all__ = [
     "load_structure_spec",
     "normalize_rel_path",
     "read_unit_exports",
+    "structure_map_to_dict",
 ]

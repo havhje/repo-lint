@@ -265,3 +265,32 @@ def check_public_interface(
         for node in source.import_nodes:
             diagnostics.extend(check.check_node(source, node))
     return diagnostics
+
+
+def count_unit_public_names(
+    root: Path, units: list[str], pkg_name: str | None, layers: LayerSpec
+) -> dict[str, int]:
+    """Return the number of names in `__all__` for each unit that has a readable one.
+
+    `pkg_name` is the package RL005 resolved, or None in workspace mode. A unit is looked up
+    under the `[layers.module_map]` prefixes mapped to it first, then under its own name.
+    """
+    counts: dict[str, int] = {}
+    for unit in units:
+        candidates = [
+            tuple(prefix.split("."))
+            for prefix, mapped in sorted(layers.module_map.items())
+            if mapped == unit
+        ]
+        candidates.append((unit,) if pkg_name is None else (pkg_name, unit))
+        for module_parts in candidates:
+            interface_file = find_interface_file(
+                root, unit, module_parts, workspace=pkg_name is None
+            )
+            if interface_file is None:
+                continue
+            export_list = read_unit_exports(interface_file).export_list
+            if export_list is not None:
+                counts[unit] = len(export_list)
+            break
+    return counts

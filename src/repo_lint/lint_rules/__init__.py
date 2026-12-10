@@ -6,8 +6,8 @@ from pathlib import Path
 from repo_lint.data_models import Diagnostic, StructureSpec
 from repo_lint.lint_rules.agent_docs_symlink_rule import check_rl003
 from repo_lint.lint_rules.comment_noise_rule import check_rl004
-from repo_lint.lint_rules.directory_purpose_rule import check_rl001
-from repo_lint.lint_rules.import_layers_rule import check_rl005
+from repo_lint.lint_rules.directory_purpose_rule import FLATNESS_EXEMPT_SEGMENTS, check_rl001
+from repo_lint.lint_rules.import_layers_rule import build_unit_import_graph, check_rl005
 from repo_lint.lint_rules.path_naming_rule import check_rl007
 from repo_lint.lint_rules.root_files_rule import check_rl002
 from repo_lint.lint_rules.sys_path_mutation_rule import check_rl006
@@ -49,7 +49,9 @@ RULE_CHECKS: dict[str, RuleCheck] = {
 
 __all__ = [
     "ALL_RULES",
+    "FLATNESS_EXEMPT_SEGMENTS",
     "LINE_SCOPED_RULES",
     "RULE_CHECKS",
     "RULE_TITLES",
+    "build_unit_import_graph",
 ]

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path
 
@@ -7,7 +8,9 @@ import pytest
 
 from repo_lint.data_models import Diagnostic
 from repo_lint.entry_points.command_line import main
+from repo_lint.lint_rules import build_unit_import_graph
 from repo_lint.lint_run.rule_runner import run_rules
+from repo_lint.repo_config import format_structure_map, load_structure_spec
 
 
 def _write(root: Path, files: dict[str, str]) -> None:
@@ -419,34 +422,86 @@ def test_diff_reports_only_deep_imports_on_changed_lines(
     assert "src/shop/checkout/basket_total.py:1" in capsys.readouterr().out
 
 
-def test_map_shows_public_name_count_for_units_with_an_export_list(
+MAP_UNITS = {
+    **SHOP_UNITS,
+    "src/shop/money_types.py": "__all__ = ['Money', 'Cents']\nMoney = Cents = int\n",
+    "src/shop/checkout/basket_total.py": "from shop.pricing import price_of\n",
+}
+MAP_ORDER = "\n[layers.order]\nmoney_types = 0\npricing = 1\ncheckout = 2\n"
+MAP_PURPOSE = '\n[dirs."src/shop/pricing"]\npurpose = "Prices."\n'
+
+
+@pytest.mark.parametrize("layers_head", ['[layers]\npackage = "shop"\n', PUBLIC_ONLY])
+def test_map_shows_public_name_count_whenever_a_unit_has_an_export_list(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], layers_head: str
+) -> None:
+    _write(tmp_path, {"structure.toml": layers_head + MAP_ORDER + MAP_PURPOSE, **MAP_UNITS})
+
+    assert main(["--map", "--root", str(tmp_path)]) == 0
+    assert capsys.readouterr().out.splitlines()[-15:] == [
+        "Import chain ([layers.order]; a unit may import only units listed below it):",
+        "  2  checkout",
+        "  1  pricing (1 public name) \u2014 Prices.",
+        "  0  money_types (2 public names)",
+        "",
+        "Unit imports (uses / used by; numbers count import statements):",
+        "  checkout [no importers]",
+        "    uses: pricing (1)",
+        "    used by: (none)",
+        "  pricing (1 public name) [imports nothing]",
+        "    uses: (none)",
+        "    used by: checkout (1)",
+        "  money_types (2 public names) [no importers] [imports nothing]",
+        "    uses: (none)",
+        "    used by: (none)",
+    ]
+
+
+def test_map_short_and_json_carry_the_public_name_count_without_a_layer_order(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    order = "\n[layers.order]\nmoney_types = 0\npricing = 1\ncheckout = 2\n"
-    purpose = '\n[dirs."src/shop/pricing"]\npurpose = "Prices."\n'
+    _write(tmp_path, {"structure.toml": '[roots]\nallowed = ["src"]\n', **MAP_UNITS})
+
+    assert main(["--map", "--short", "--root", str(tmp_path)]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "src/",
+        "",
+        "Unit imports (uses / used by; numbers count import statements):",
+        "  checkout [no importers]",
+        "    uses: pricing (1)",
+        "  money_types (2 public names) [no importers] [imports nothing]",
+        "  pricing (1 public name) [imports nothing]",
+        "    used by: checkout (1)",
+    ]
+
+    assert main(["--map", "--json", "--root", str(tmp_path)]) == 0
+    units = json.loads(capsys.readouterr().out)["graph"]["units"]
+    assert {entry["unit"]: entry["public_names"] for entry in units} == {
+        "checkout": None,
+        "money_types": 2,
+        "pricing": 1,
+    }
+
+
+def test_unit_import_graph_counts_only_readable_export_lists(tmp_path: Path) -> None:
     _write(
         tmp_path,
         {
-            "structure.toml": PUBLIC_ONLY + order + purpose,
-            **SHOP_UNITS,
-            "src/shop/money_types.py": "__all__ = ['Money', 'Cents']\nMoney = Cents = int\n",
+            "structure.toml": '[roots]\nallowed = ["src"]\n',
+            **MAP_UNITS,
+            "src/shop/pricing/__init__.py": "__all__ = sorted(['price_of'])\n",
+            "src/shop/empty_list/__init__.py": "__all__ = []\n",
+            "src/shop/empty_list/some_code.py": "",
         },
     )
+    spec = load_structure_spec(tmp_path)
+    assert spec is not None
 
-    assert main(["--map", "--root", str(tmp_path)]) == 0
-    assert capsys.readouterr().out.splitlines()[-3:] == [
-        "  2  checkout",
-        "  1  pricing (1 public name) — Prices.",
-        "  0  money_types (2 public names)",
-    ]
+    graph = build_unit_import_graph(tmp_path, spec)
 
-    _write(tmp_path, {"structure.toml": '[layers]\npackage = "shop"\n' + order + purpose})
-    assert main(["--map", "--root", str(tmp_path)]) == 0
-    assert capsys.readouterr().out.splitlines()[-3:] == [
-        "  2  checkout",
-        "  1  pricing — Prices.",
-        "  0  money_types",
-    ]
+    assert graph.public_names == {"empty_list": 0, "money_types": 2}
+    assert "(0 public names)" in format_structure_map(spec, graph)
+    assert "public name" not in format_structure_map(spec)
 
 
 def test_mapped_hyphenated_workspace_package_is_located_by_rule_and_map(
@@ -483,10 +538,12 @@ def test_mapped_hyphenated_workspace_package_is_located_by_rule_and_map(
         diagnostics[0].fix
     )
 
-    assert main(["--map", "--root", str(tmp_path)]) == 0
-    assert capsys.readouterr().out.splitlines()[-2:] == [
-        "  1  app",
-        "  0  dash-lib (1 public name)",
+    assert main(["--map", "--short", "--root", str(tmp_path)]) == 0
+    assert capsys.readouterr().out.splitlines()[-4:] == [
+        "  app [no importers]",
+        "    uses: dash-lib (3)",
+        "  dash-lib (1 public name) [imports nothing]",
+        "    used by: app (3)",
     ]
 
 

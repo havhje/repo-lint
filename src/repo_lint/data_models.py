@@ -66,6 +66,7 @@ class DirSpec:
     allow_files: bool = True
     allowed_subdirs: tuple[str, ...] | None = None
     max_files: int | None = None
+    min_files: int | None = None
     file_pattern: str | None = None
     subdir_pattern: str | None = None
 
@@ -95,6 +96,7 @@ class StructureSpec:
     root_purpose_depths: dict[str, int] = field(default_factory=dict)
     facets: dict[str, tuple[str, ...]] = field(default_factory=dict)
     max_files_per_code_dir: int = 10
+    min_files_per_code_dir: int = 1
     require_purpose: bool = True
     code_extensions: tuple[str, ...] = (".py", ".lua", ".ts", ".js", ".typ", ".sh")
     dirs: dict[str, DirSpec] = field(default_factory=dict)
@@ -229,3 +231,25 @@ class LintResult:
         if self.ty_diff is not None:
             payload["ty_diff"] = self.ty_diff.to_dict()
         return payload
+
+
+@dataclass(frozen=True)
+class UnitImportEdge:
+    """Imports from one unit to another; `count` is the number of import statements."""
+
+    source: str
+    target: str
+    count: int
+
+
+@dataclass(frozen=True)
+class UnitImportGraph:
+    """The units RL005 sees and the imports between them, both in sorted order.
+
+    `public_names` holds the number of names in `__all__` for each unit that has a
+    readable one; a unit without one is absent.
+    """
+
+    units: tuple[str, ...] = ()
+    edges: tuple[UnitImportEdge, ...] = ()
+    public_names: dict[str, int] = field(default_factory=dict)

@@ -6,13 +6,6 @@ import ast
 from dataclasses import dataclass
 from pathlib import Path
 
-from repo_lint.data_models import StructureSpec
-from repo_lint.repo_config.path_exclusions import (
-    is_excluded,
-    is_skipped_dir_name,
-    normalize_rel_path,
-)
-
 
 @dataclass(frozen=True)
 class UnitExports:
@@ -154,56 +147,3 @@ def find_interface_file(
         return module_dir / "__init__.py"
     module_file = module_dir.with_name(module_dir.name + ".py")
     return module_file if module_file.is_file() else None
-
-
-def _is_linted_dir(path: Path, root: Path, spec: StructureSpec) -> bool:
-    return (
-        path.is_dir()
-        and not is_skipped_dir_name(path.name, spec)
-        and not is_excluded(normalize_rel_path(path, root=root), spec)
-    )
-
-
-def _child_dirs(parent: Path, root: Path, spec: StructureSpec) -> list[Path]:
-    if not _is_linted_dir(parent, root, spec):
-        return []
-    try:
-        entries = sorted(parent.iterdir(), key=lambda entry: entry.name)
-    except OSError:
-        return []
-    return [entry for entry in entries if _is_linted_dir(entry, root, spec)]
-
-
-def _unit_module_candidates(
-    root: Path, spec: StructureSpec, unit: str
-) -> tuple[bool, list[tuple[str, ...]]]:
-    """Return `(workspace, module paths)` under which RL005 would look for `unit`."""
-    layers = spec.layers
-    package = layers.package if layers is not None else None
-    module_map = layers.module_map if layers is not None else {}
-    candidates = [
-        tuple(prefix.split(".")) for prefix, mapped in sorted(module_map.items()) if mapped == unit
-    ]
-    if not package and any(
-        _is_linted_dir(package_dir / "src", root, spec)
-        for package_dir in _child_dirs(root / "packages", root, spec)
-    ):
-        return True, [*candidates, (unit,)]
-    if not package:
-        src_packages = _child_dirs(root / "src", root, spec)
-        package = src_packages[0].name if len(src_packages) == 1 else None
-    if package:
-        candidates.append((package, unit))
-    return False, candidates
-
-
-def count_public_names(root: Path, spec: StructureSpec, unit: str) -> int | None:
-    """Number of names in the unit's readable `__all__`, or None when it has none."""
-    workspace, candidates = _unit_module_candidates(root, spec, unit)
-    for module_parts in candidates:
-        interface_file = find_interface_file(root, unit, module_parts, workspace=workspace)
-        if interface_file is None:
-            continue
-        export_list = read_unit_exports(interface_file).export_list
-        return len(export_list) if export_list is not None else None
-    return None

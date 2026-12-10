@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 
 from repo_lint.data_models import ConfigError, RepoLintError
+from repo_lint.lint_rules import build_unit_import_graph
 from repo_lint.lint_run import format_human, format_json, parse_rules_arg, run_lint
-from repo_lint.repo_config import format_structure_map, load_structure_spec
+from repo_lint.repo_config import format_structure_map, load_structure_spec, structure_map_to_dict
 from repo_lint.starter_repo import format_init_result, init_repository
 
 
@@ -65,6 +67,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Emit structured JSON output.",
     )
     parser.add_argument(
+        "--short",
+        action="store_true",
+        help="With --map: print only the tree with purposes and each unit's uses / used by.",
+    )
+    parser.add_argument(
         "--root",
         type=Path,
         default=Path.cwd(),
@@ -102,6 +109,26 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def render_structure_map(root: Path, *, short: bool = False, as_json: bool = False) -> str:
+    """Return the structure map of `root` with the unit import graph RL005 builds.
+
+    `short` keeps only the tree with purposes and the per-unit uses / used by lines;
+    `as_json` returns JSON instead (the same for both forms). Raises `ConfigError` when
+    `root` is not a directory or has no `structure.toml`.
+    """
+    root = root.resolve()
+    if not root.is_dir():
+        raise ConfigError(f"Target repository root does not exist: {root}")
+    spec = load_structure_spec(root)
+    if spec is None:
+        raise ConfigError(f"Missing structure.toml in {root}.")
+    graph = build_unit_import_graph(root, spec)
+    if as_json:
+        payload = {"mode": "map", "root": str(root), **structure_map_to_dict(spec, graph)}
+        return json.dumps(payload, indent=2)
+    return format_structure_map(spec, graph, short=short)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI entrypoint for `repo-lint`."""
     parser = build_parser()
@@ -124,13 +151,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.show_map:
             if args.check_ruff_diff or args.check_ty_diff:
                 raise ConfigError("--check-ruff-diff and --check-ty-diff require --diff GIT_REF.")
-            if not target_root.is_dir():
-                raise ConfigError(f"Target repository root does not exist: {target_root}")
-            spec = load_structure_spec(target_root)
-            if spec is None:
-                raise ConfigError(f"Missing structure.toml in {target_root}.")
-            print(format_structure_map(spec, target_root))
+            print(render_structure_map(target_root, short=args.short, as_json=args.as_json))
             return 0
+
+        if args.short:
+            raise ConfigError("--short requires --map.")
 
         selected_rules = parse_rules_arg(args.rules)
         result = run_lint(
