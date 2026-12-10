@@ -533,3 +533,142 @@ def test_message_lists_at_most_six_imports_of_a_large_group(tmp_path: Path) -> N
     assert "src/app/core_logic/b_mod.py:3 imports d_mod and 6 more). " in findings[0].message
     assert len(findings[0].also_at) == 11
     assert ("src/app/core_logic/d_mod.py", 3) in findings[0].also_at
+
+
+def _unit_loop_with_a_tail(root: Path) -> None:
+    _write(root, "src/app/alpha_unit.py", "from app import beta_unit\n")
+    _write(root, "src/app/beta_unit.py", "from app import alpha_unit\nfrom app import gamma_unit\n")
+    _write(root, "src/app/gamma_unit.py", "import json\n")
+
+
+def test_a_unit_loop_that_shares_an_import_with_another_loop_is_one_group(
+    tmp_path: Path,
+) -> None:
+    _unit_loop_with_a_tail(tmp_path)
+    assert [
+        "Import loop between units: alpha_unit -> beta_unit -> alpha_unit." in f.message
+        for f in _rl005(tmp_path)
+    ] == [True]
+
+    _write(tmp_path, "src/app/gamma_unit.py", "import json\nfrom app import alpha_unit\n")
+
+    findings = _rl005(tmp_path)
+
+    assert len(findings) == 1
+    assert (findings[0].path, findings[0].line) == ("src/app/alpha_unit.py", 1)
+    assert findings[0].level == LEVEL_ERROR
+    assert findings[0].message == (
+        "Import loop between units: "
+        "alpha_unit, beta_unit and gamma_unit import each other in a circle "
+        "(src/app/alpha_unit.py:1 imports beta_unit, "
+        "src/app/beta_unit.py:1 imports alpha_unit, "
+        "src/app/beta_unit.py:2 imports gamma_unit, "
+        "src/app/gamma_unit.py:2 imports alpha_unit). "
+        "Units must form a one-way chain."
+    )
+    assert findings[0].fix == (
+        "Choose an order for alpha_unit, beta_unit and gamma_unit, lowest first, and remove "
+        "each import between them where a lower unit imports a higher one (`repo-lint --map` "
+        "lists every import between the units; record the order in [layers.order] in "
+        "structure.toml), or move the code they share into a lower unit that each can import "
+        "(or set [layers].detect_cycles = false in structure.toml)."
+    )
+
+
+def test_diff_reports_a_new_unit_loop_that_shares_an_import_with_an_old_loop(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _unit_loop_with_a_tail(tmp_path)
+    _commit_base(tmp_path)
+    assert _diff_json(tmp_path, capsys)["total"] == 0
+
+    _write(tmp_path, "src/app/gamma_unit.py", "import json\nfrom app import alpha_unit\n")
+
+    payload = _diff_json(tmp_path, capsys)
+
+    assert [(d["path"], d["line"], d["level"]) for d in payload["diagnostics"]] == [
+        ("src/app/gamma_unit.py", 2, "error")
+    ]
+    assert (
+        "alpha_unit, beta_unit and gamma_unit import each other"
+        in (payload["diagnostics"][0]["message"])
+    )
+    assert main(["--diff", "main", "--rules", "RL005", "--root", str(tmp_path)]) == 1
+
+
+def test_two_separate_unit_groups_are_two_findings(tmp_path: Path) -> None:
+    _write(tmp_path, "src/app/a_unit.py", "from app import b_unit\nfrom app import c_unit\n")
+    _write(tmp_path, "src/app/b_unit.py", "from app import a_unit, d_unit\n")
+    _write(tmp_path, "src/app/c_unit.py", "from app import a_unit\n")
+    _write(tmp_path, "src/app/d_unit.py", "from app import e_unit\n")
+    _write(tmp_path, "src/app/e_unit.py", "from app import d_unit\n")
+
+    findings = _rl005(tmp_path)
+
+    assert [(f.path, f.line) for f in findings] == [
+        ("src/app/a_unit.py", 1),
+        ("src/app/d_unit.py", 1),
+    ]
+    assert "a_unit, b_unit and c_unit import each other in a circle" in findings[0].message
+    assert "Import loop between units: d_unit -> e_unit -> d_unit." in findings[1].message
+
+
+def test_a_big_unit_group_prints_six_imports_and_counts_the_rest(tmp_path: Path) -> None:
+    names = ["a_unit", "b_unit", "c_unit", "d_unit"]
+    for name in names:
+        others = ", ".join(other for other in names if other != name)
+        _write(tmp_path, f"src/app/{name}.py", f"from app import {others}\n")
+
+    findings = _rl005(tmp_path)
+
+    assert len(findings) == 1
+    assert "a_unit, b_unit, c_unit and d_unit import each other in a circle" in (
+        findings[0].message
+    )
+    assert findings[0].message.count(" imports ") == 6
+    assert "src/app/b_unit.py:1 imports d_unit and 6 more). " in findings[0].message
+    assert len(findings[0].also_at) == 11
+
+
+def test_a_figure_eight_of_units_is_one_finding(tmp_path: Path) -> None:
+    _write(tmp_path, "src/app/a_unit.py", "from app import b_unit\nfrom app import c_unit\n")
+    _write(tmp_path, "src/app/b_unit.py", "from app import a_unit\n")
+    _write(tmp_path, "src/app/c_unit.py", "from app import a_unit\n")
+
+    findings = _rl005(tmp_path)
+
+    assert [(f.path, f.line, f.level) for f in findings] == [("src/app/a_unit.py", 1, LEVEL_ERROR)]
+    assert findings[0].message == (
+        "Import loop between units: a_unit, b_unit and c_unit import each other in a circle "
+        "(src/app/a_unit.py:1 imports b_unit, src/app/a_unit.py:2 imports c_unit, "
+        "src/app/b_unit.py:1 imports a_unit, src/app/c_unit.py:1 imports a_unit). "
+        "Units must form a one-way chain."
+    )
+
+
+def test_a_layer_violation_is_not_part_of_a_unit_group(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        "structure.toml",
+        '[layers]\npackage = "app"\n\n[layers.order]\na_unit = 0\nd_unit = 1\n',
+    )
+    _write(
+        tmp_path,
+        "src/app/a_unit.py",
+        "from app import b_unit\nfrom app import c_unit\nfrom app import d_unit\n",
+    )
+    _write(tmp_path, "src/app/b_unit.py", "from app import a_unit\n")
+    _write(tmp_path, "src/app/c_unit.py", "from app import a_unit\n")
+    _write(tmp_path, "src/app/d_unit.py", "from app import a_unit\n")
+
+    findings = _rl005(tmp_path)
+
+    assert [(f.path, f.line) for f in findings] == [
+        ("src/app/a_unit.py", 1),
+        ("src/app/a_unit.py", 3),
+    ]
+    assert "a_unit, b_unit and c_unit import each other in a circle" in findings[0].message
+    assert "d_unit" not in findings[0].message
+    assert findings[1].message.startswith(
+        "Layer boundary violation: 'a_unit' (layer 0) cannot import 'd_unit' (layer 1)"
+    )

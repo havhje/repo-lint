@@ -155,12 +155,15 @@ def _shared_folder(source: ModulePath, target: ModulePath) -> ModulePath:
     return source[:depth]
 
 
-_FolderGraph = dict[str, dict[str, ImportPlace]]
+ImportGraph = dict[str, dict[str, ImportPlace]]
 _FileImports = list[tuple[ModuleFile, list[_ResolvedImport]]]
 
 
-def _loop_groups(graph: _FolderGraph) -> list[list[str]]:
-    """Return each group of two or more members that import each other in a circle, sorted."""
+def loop_groups(graph: ImportGraph) -> list[list[str]]:
+    """Return each group of two or more members that import each other in a circle, sorted.
+
+    `graph` maps a member to the members it imports, each with the place of the first import.
+    """
     reach: dict[str, set[str]] = {}
     for start in graph:
         seen: set[str] = set()
@@ -183,19 +186,16 @@ def _loop_groups(graph: _FolderGraph) -> list[list[str]]:
     return groups
 
 
-def _join_names(names: list[str]) -> str:
+def join_names(names: list[str]) -> str:
+    """Return `a`, `a and b` or `a, b and c`."""
     return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
 
 
-def _loop_diagnostic(
-    folder: str, group: list[str], graph: _FolderGraph, packages: set[str]
-) -> Diagnostic:
-    def _label(node: str) -> str:
-        return f"{node}/" if node in packages else node
+def group_imports(group: list[str], graph: ImportGraph) -> list[tuple[str, str, ImportPlace]]:
+    """Return `(source, target, place)` for each import between two members of `group`.
 
-    def _file(node: str) -> str:
-        return f"{folder}/{node}/" if node in packages else f"{folder}/{node}.py"
-
+    Sorted by source, then by place, so the first entry is a deterministic anchor.
+    """
     edges = [
         (source, target, graph[source][target])
         for source in group
@@ -203,6 +203,27 @@ def _loop_diagnostic(
         if target in group
     ]
     edges.sort(key=lambda edge: (edge[0], edge[2]))
+    return edges
+
+
+def join_shown_imports(shown: list[str]) -> str:
+    """Join the first `MAX_IMPORTS_SHOWN` import descriptions and count the rest."""
+    imports = ", ".join(shown[:MAX_IMPORTS_SHOWN])
+    if len(shown) > MAX_IMPORTS_SHOWN:
+        imports += f" and {len(shown) - MAX_IMPORTS_SHOWN} more"
+    return imports
+
+
+def _loop_diagnostic(
+    folder: str, group: list[str], graph: ImportGraph, packages: set[str]
+) -> Diagnostic:
+    def _label(node: str) -> str:
+        return f"{node}/" if node in packages else node
+
+    def _file(node: str) -> str:
+        return f"{folder}/{node}/" if node in packages else f"{folder}/{node}.py"
+
+    edges = group_imports(group, graph)
     if len(edges) == len(group):
         chain = [group[0]]
         while len(chain) <= len(group):
@@ -210,24 +231,23 @@ def _loop_diagnostic(
         shape = " -> ".join(_label(node) for node in chain)
         edges.sort(key=lambda edge: chain.index(edge[0]))
     else:
-        shape = f"{_join_names([_label(node) for node in group])} import each other in a circle"
-    shown = [f"{path}:{line} imports {_label(target)}" for _, target, (path, line) in edges]
-    imports = ", ".join(shown[:MAX_IMPORTS_SHOWN])
-    if len(shown) > MAX_IMPORTS_SHOWN:
-        imports += f" and {len(shown) - MAX_IMPORTS_SHOWN} more"
+        shape = f"{join_names([_label(node) for node in group])} import each other in a circle"
+    imports = join_shown_imports(
+        [f"{path}:{line} imports {_label(target)}" for _, target, (path, line) in edges]
+    )
 
     if INIT_NAME in group:
         back = [f"{path}:{line}" for _, target, (path, line) in edges if target == INIT_NAME]
         fix = (
             f"A module in {folder}/ imports from the package's own __init__.py, which "
-            f"imports that module: in {_join_names(back)}, import it from the module that "
+            f"imports that module: in {join_names(back)}, import it from the module that "
             "defines it instead (from <package>.<module> import name), or move the name "
             "out of __init__.py into its own module that both import"
         )
     else:
         fix = (
             f"Move the part they share into a third module in {folder}/ that each imports, "
-            f"or merge {_join_names([_file(node) for node in group])}; an import needed "
+            f"or merge {join_names([_file(node) for node in group])}; an import needed "
             "only for type hints can go under `if TYPE_CHECKING:`"
         )
     places = [place for _, _, place in edges]
@@ -250,7 +270,7 @@ def _check_file_loops(
     unit_folder: str | None,
     already_reported: set[tuple[str, int, ModulePath]],
 ) -> list[Diagnostic]:
-    graphs: dict[str, _FolderGraph] = {}
+    graphs: dict[str, ImportGraph] = {}
     packages: dict[str, set[str]] = {}
     for module_file, resolved in file_imports:
         source = module_file.module_parts
@@ -274,7 +294,7 @@ def _check_file_loops(
     return [
         _loop_diagnostic(folder, group, graph, packages.get(folder, set()))
         for folder, graph in sorted(graphs.items())
-        for group in _loop_groups(graph)
+        for group in loop_groups(graph)
         if folder != unit_folder or INIT_NAME in group
     ]
 
