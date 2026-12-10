@@ -117,6 +117,7 @@ def render_structure_map(root: Path, *, short: bool = False, as_json: bool = Fal
     `as_json` returns JSON instead (the same for both forms). Raises `ConfigError` when
     `root` is not a directory or has no `structure.toml`.
     """
+    root = root.resolve()
     if not root.is_dir():
         raise ConfigError(f"Target repository root does not exist: {root}")
     spec = load_structure_spec(root)

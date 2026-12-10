@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import ast
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 import repo_lint
 from repo_lint.entry_points.command_line import main, render_structure_map
+from repo_lint.lint_rules import import_layers_rule
 from repo_lint.lint_rules.import_layers_rule import build_unit_import_graph
 from repo_lint.lint_run.rule_runner import run_rules
 from repo_lint.repo_config.structure_spec import load_structure_spec
@@ -347,19 +350,60 @@ max_files = 5
     assert payload["graph"] == {"units": [], "edges": []}
 
 
+@pytest.mark.parametrize("parser_error", [RecursionError, MemoryError, ValueError])
 def test_map_and_rl005_survive_a_file_the_parser_cannot_handle(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    parser_error: type[Exception],
 ) -> None:
     _three_unit_package(tmp_path)
-    too_deep = "x = " + "+".join(["1"] * 100_000) + "\n"
-    with pytest.raises(RecursionError):
+    _write(tmp_path / "src" / "app" / "core_logic" / "too_deep.py", "from app import nowhere\n")
+    real_parse = ast.parse
+    failed_for: list[str] = []
+
+    def _parse(source: Any, filename: Any = "<unknown>", **kwargs: Any) -> Any:
+        if str(filename).endswith("too_deep.py"):
+            failed_for.append(str(filename))
+            raise parser_error("simulated parser failure")
+        return real_parse(source, filename, **kwargs)
+
+    monkeypatch.setattr(import_layers_rule.ast, "parse", _parse)
+
+    out = _run_map(capsys, "--short", "--root", str(tmp_path))
+
+    assert failed_for
+    assert out.splitlines()[-8:] == THREE_UNIT_SHORT_GRAPH_LINES
+    assert run_rules(tmp_path, selected_rules=["RL005"]) == []
+
+
+def test_map_survives_a_really_too_deep_expression(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    too_deep = "x = " + "+".join(["1"] * 1_000_000) + "\n"
+    try:
         compile(too_deep, "too_deep.py", "exec")
+    except (RecursionError, MemoryError):
+        pass
+    else:
+        pytest.skip("this interpreter parses the expression, so there is nothing to survive")
+    _three_unit_package(tmp_path)
     _write(tmp_path / "src" / "app" / "core_logic" / "too_deep.py", too_deep)
 
     out = _run_map(capsys, "--short", "--root", str(tmp_path))
 
     assert out.splitlines()[-8:] == THREE_UNIT_SHORT_GRAPH_LINES
-    assert run_rules(tmp_path, selected_rules=["RL005"]) == []
+
+
+def test_render_structure_map_resolves_a_relative_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _three_unit_package(tmp_path)
+    monkeypatch.chdir(tmp_path)
+
+    payload = json.loads(render_structure_map(Path("."), as_json=True))
+
+    assert payload["root"] == str(tmp_path.resolve())
 
 
 def test_package_exports_the_map_graph_names() -> None:
