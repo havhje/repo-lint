@@ -138,6 +138,26 @@ def _parse_levels(lint_table: dict[str, Any]) -> dict[str, FindingLevel]:
     return levels
 
 
+def _parse_pass_through_allow(raw: dict[str, Any]) -> tuple[str, ...]:
+    """Parse `[pass_through].allow`: exact file or directory paths RL008 leaves alone."""
+    table = _expect_table(raw, "pass_through", "pass_through")
+    if "allow" not in table:
+        return ()
+    context = "[pass_through].allow"
+    allowed: list[str] = []
+    for idx, item in enumerate(_expect_str_list(table["allow"], context)):
+        cleaned = normalize_rel_path(item.strip())
+        if not cleaned:
+            raise ConfigError(f"{context}[{idx}] must not be empty in structure.toml.")
+        if any(ch in cleaned for ch in "*?["):
+            raise ConfigError(
+                f"{context}[{idx}] '{item}' in structure.toml must be an exact file or directory "
+                "path relative to the repository root; glob patterns are not supported."
+            )
+        allowed.append(cleaned)
+    return tuple(allowed)
+
+
 def _parse_dirs(dirs_table: dict[str, Any]) -> dict[str, DirSpec]:
     dirs: dict[str, DirSpec] = {}
     for raw_key, raw_entry in dirs_table.items():
@@ -527,6 +547,8 @@ def load_structure_spec(root: Path) -> StructureSpec | None:
     if "layers" in raw:
         layers = _parse_layers(_expect_table(raw, "layers", "layers"))
 
+    pass_through_allow = _parse_pass_through_allow(raw)
+
     spec = StructureSpec(
         allowed_roots=allowed_roots,
         ignore_roots=ignore_roots,
@@ -558,6 +580,7 @@ def load_structure_spec(root: Path) -> StructureSpec | None:
         min_words_dir=min_words_dir,
         word_count_exempt=word_count_exempt,
         layers=layers,
+        pass_through_allow=pass_through_allow,
     )
     return attach_gitignore_exclusions(root, spec)
 

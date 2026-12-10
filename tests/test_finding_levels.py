@@ -179,7 +179,7 @@ def test_show_advice_false_turns_advice_output_off(
 
     code, out, _ = _lint(repo, capsys)
     assert code == 0
-    assert out.strip().startswith("repo-lint (all): 0 findings across 7 rules")
+    assert out.strip().startswith("repo-lint (all): 0 findings across 8 rules")
 
     code, out, _ = _lint(repo, capsys, "--json")
     assert code == 0
@@ -221,7 +221,8 @@ def test_diff_mode_reports_new_advice_without_failing(
 
     code, out, _ = _lint(repo, capsys, "--diff", "HEAD")
     assert code == 0
-    assert "RL007" not in out.replace("(RL001, RL002, RL003, RL004, RL005, RL006, RL007)", "")
+    rule_list = "(RL001, RL002, RL003, RL004, RL005, RL006, RL007, RL008)"
+    assert "RL007" not in out.replace(rule_list, "")
 
     _write(repo, "src/pkg/helpers.py", "y = 2\n")
     _write(repo, BARE_NOQA_FILE, "import os  # noqa\n")
@@ -294,7 +295,7 @@ def test_unknown_rule_id_in_levels_is_ignored_with_a_warning_on_stderr(
     assert err.splitlines() == [
         "Warning: [lint.levels] in structure.toml names unknown rule ID(s) RL998, RL999; "
         "these entries are ignored. Valid rules: "
-        "RL001, RL002, RL003, RL004, RL005, RL006, RL007."
+        "RL001, RL002, RL003, RL004, RL005, RL006, RL007, RL008."
     ]
 
     code, out, err = _lint(repo, capsys)
@@ -307,13 +308,13 @@ def test_unknown_rule_id_in_levels_is_ignored_with_a_warning_on_stderr(
 def test_unknown_rule_id_in_levels_keeps_a_clean_run_at_exit_0(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    repo = _repo(tmp_path, '[lint.levels]\nRL007 = "advice"\nRL008 = "error"\n')
+    repo = _repo(tmp_path, '[lint.levels]\nRL007 = "advice"\nRL098 = "error"\n')
 
     code, out, err = _lint(repo, capsys, "--json")
 
     assert code == 0
     assert [d["level"] for d in json.loads(out)["diagnostics"]] == ["advice"]
-    assert "RL008" in err
+    assert "RL098" in err
 
 
 def test_diagnostic_rejects_an_unknown_level() -> None:
