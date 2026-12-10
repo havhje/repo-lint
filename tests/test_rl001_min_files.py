@@ -248,19 +248,39 @@ def test_map_shows_the_minimum_only_when_set_above_one(tmp_path: Path) -> None:
     [
         (
             "[defaults]\nmin_files_per_code_dir = 5\nmax_files_per_code_dir = 4\n",
-            ["[defaults]", "min_files_per_code_dir = 5", "max_files_per_code_dir = 4"],
+            [
+                "[defaults]",
+                "min_files_per_code_dir = 5",
+                "max_files_per_code_dir = 4",
+                "Lower min_files_per_code_dir or raise max_files_per_code_dir in [defaults].",
+            ],
         ),
         (
             '[dirs."src/pkg"]\nmin_files = 20\nmax_files = 3\n',
-            ['[dirs."src/pkg"]', "min_files = 20", "max_files = 3"],
+            [
+                '[dirs."src/pkg"]',
+                "min_files = 20",
+                "max_files = 3",
+                'Set a lower min_files or a higher max_files in [dirs."src/pkg"].',
+            ],
         ),
         (
             '[dirs."src/pkg"]\nmin_files = 11\n',
-            ['[dirs."src/pkg"]', "min_files = 11", "[defaults].max_files_per_code_dir = 10"],
+            [
+                '[dirs."src/pkg"]',
+                "min_files = 11",
+                "[defaults].max_files_per_code_dir = 10",
+                'Set a lower min_files or a higher max_files in [dirs."src/pkg"].',
+            ],
         ),
         (
             '[defaults]\nmin_files_per_code_dir = 3\n\n[dirs."src/pkg"]\nmax_files = 2\n',
-            ['[dirs."src/pkg"]', "[defaults].min_files_per_code_dir = 3", "max_files = 2"],
+            [
+                '[dirs."src/pkg"]',
+                "[defaults].min_files_per_code_dir = 3",
+                "max_files = 2",
+                'Set a lower min_files or a higher max_files in [dirs."src/pkg"].',
+            ],
         ),
     ],
 )
