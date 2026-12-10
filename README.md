@@ -217,7 +217,7 @@ external_models = "models"
 
 ### Public interface of a unit
 
-With `[layers].public_only = true`, `RL005` also checks *where* a cross-unit import lands. It works with or without `[layers.order]`, in single-package mode (`src/<pkg>/<unit>`) and for workspace packages (`packages/*/src`), and with `--diff`. Imports inside one unit are never touched.
+With `[layers].public_only = true`, `RL005` also checks *where* a cross-unit import lands: it must go through the unit's **public interface**, never an inner module. It works with or without `[layers.order]`, in single-package mode (`src/<pkg>/<unit>`) and for workspace packages (`packages/*/src`), and with `--diff`. Imports inside one unit are never touched.
 
 | Import in another unit | Result |
 |---|---|
@@ -230,10 +230,10 @@ With `[layers].public_only = true`, `RL005` also checks *where* a cross-unit imp
 Which names are public is decided by the unit's interface file: `__init__.py` for a sub-package, the module itself for a top-level module unit (`src/<pkg>/<unit>.py`).
 
 - If the file defines `__all__`, only the names in it are public. Importing another name is a finding whose fix names the file to add it to.
-- If there is no `__all__`, every name bound at the top level of the file that does not start with an underscore is public.
-- `__all__` is read without running the code: a list or tuple of string literals, plus `__all__ += [...]`, `__all__.extend([...])` and `__all__.append("...")`. If `__all__` is built any other way, `repo-lint` does not guess: it treats the file as having no `__all__` and falls back to the underscore rule.
+- If there is no `__all__`, every name bound at the top level of the file that does not start with an underscore is public. A name that is bound nowhere `repo-lint` can see (for example one that arrives through a star import) is not flagged.
+- `__all__` is read without running the code: a list or tuple of string literals, plus `__all__ += [...]`, `__all__.extend([...])` and `__all__.append("...")`. If `__all__` is built or changed in any other way (a comprehension, `__all__.sort()`, `__all__.remove(...)`), `repo-lint` does not guess: there is no readable export list, the file is treated as having no `__all__`, and the underscore rule applies.
 
-`[layers.public]` lists deliberate exceptions: inner modules that other units may import directly. Entries are matched exactly (listing a sub-package does not open the modules inside it), and an entry for a unit or module that does not exist is ignored, like unknown units in `[layers.allow]`. A `[layers.module_map]` prefix is checked only when the mapped module lives in the repository. Attribute access after `import pkg.unit` (such as `pkg.unit.inner_module.run()`) is not checked.
+`[layers.public]` lists deliberate exceptions: inner modules that other units may import directly. Entries are matched exactly (listing a sub-package does not open the modules inside it), and an entry for a unit or module that does not exist is ignored, like unknown units in `[layers.allow]`. A `[layers.module_map]` prefix is checked only when the mapped module lives in the repository. Attribute access after `import pkg.unit` (such as `pkg.unit.inner_module.run()`) is not checked. Under `--diff`, removing a name from `__all__` does not report existing importers on lines the diff does not touch; `--all` does.
 
 With `public_only` on, `repo-lint --map` shows the number of public names next to each unit that defines a readable `__all__`, for example `2  lint_rules (5 public names) — purpose`.
 

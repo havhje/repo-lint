@@ -11,12 +11,17 @@ from repo_lint.repo_config.path_exclusions import (
 )
 from repo_lint.repo_config.structure_map import format_structure_map
 from repo_lint.repo_config.structure_spec import is_governed_structural_dir, load_structure_spec
-from repo_lint.repo_config.unit_exports import UnitExports, read_unit_exports
+from repo_lint.repo_config.unit_exports import (
+    UnitExports,
+    find_interface_file,
+    read_unit_exports,
+)
 
 __all__ = [
     "SKIP_DIRS",
     "UnitExports",
     "attach_gitignore_exclusions",
+    "find_interface_file",
     "format_structure_map",
     "is_excluded",
     "is_governed_structural_dir",

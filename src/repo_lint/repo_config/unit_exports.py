@@ -7,6 +7,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from repo_lint.data_models import StructureSpec
+from repo_lint.repo_config.path_exclusions import (
+    is_excluded,
+    is_skipped_dir_name,
+    normalize_rel_path,
+)
 
 
 @dataclass(frozen=True)
@@ -132,38 +137,71 @@ def read_unit_exports(interface_file: Path) -> UnitExports:
     return UnitExports(export_list=export_list, bound_names=frozenset(reader.bound))
 
 
-def find_interface_file(search_dir: Path, module_parts: tuple[str, ...]) -> Path | None:
-    """Return the file of module `a.b` under `search_dir`: `a/b/__init__.py` or `a/b.py`."""
+def find_interface_file(
+    root: Path, unit: str, module_parts: tuple[str, ...], *, workspace: bool
+) -> Path | None:
+    """Locate the interface file of module `a.b` that belongs to `unit`.
+
+    The module is looked up under `packages/<unit>/src` for a workspace package and under
+    `src` otherwise. A package directory gives `a/b/__init__.py` (also when that file is
+    missing, as in a namespace package), a module gives `a/b.py`; None when neither exists.
+    """
     if not module_parts:
         return None
+    search_dir = root / "packages" / unit / "src" if workspace else root / "src"
     module_dir = search_dir.joinpath(*module_parts)
-    package_init = module_dir / "__init__.py"
-    if package_init.is_file():
-        return package_init
+    if module_dir.is_dir():
+        return module_dir / "__init__.py"
     module_file = module_dir.with_name(module_dir.name + ".py")
-    if module_file.is_file():
-        return module_file
-    return None
+    return module_file if module_file.is_file() else None
 
 
-def _unit_interface_candidates(root: Path, spec: StructureSpec, unit: str) -> list[Path]:
-    layers = spec.layers
-    if layers is not None and layers.package:
-        return [root / "src" / layers.package / unit]
-    candidates = [root / "packages" / unit / "src" / unit]
-    src_root = root / "src"
+def _is_linted_dir(path: Path, root: Path, spec: StructureSpec) -> bool:
+    return (
+        path.is_dir()
+        and not is_skipped_dir_name(path.name, spec)
+        and not is_excluded(normalize_rel_path(path, root=root), spec)
+    )
+
+
+def _child_dirs(parent: Path, root: Path, spec: StructureSpec) -> list[Path]:
+    if not _is_linted_dir(parent, root, spec):
+        return []
     try:
-        package_dirs = sorted(entry for entry in src_root.iterdir() if entry.is_dir())
+        entries = sorted(parent.iterdir(), key=lambda entry: entry.name)
     except OSError:
-        package_dirs = []
-    candidates.extend(package_dir / unit for package_dir in package_dirs)
-    return candidates
+        return []
+    return [entry for entry in entries if _is_linted_dir(entry, root, spec)]
+
+
+def _unit_module_candidates(
+    root: Path, spec: StructureSpec, unit: str
+) -> tuple[bool, list[tuple[str, ...]]]:
+    """Return `(workspace, module paths)` under which RL005 would look for `unit`."""
+    layers = spec.layers
+    package = layers.package if layers is not None else None
+    module_map = layers.module_map if layers is not None else {}
+    candidates = [
+        tuple(prefix.split(".")) for prefix, mapped in sorted(module_map.items()) if mapped == unit
+    ]
+    if not package and any(
+        _is_linted_dir(package_dir / "src", root, spec)
+        for package_dir in _child_dirs(root / "packages", root, spec)
+    ):
+        return True, [*candidates, (unit,)]
+    if not package:
+        src_packages = _child_dirs(root / "src", root, spec)
+        package = src_packages[0].name if len(src_packages) == 1 else None
+    if package:
+        candidates.append((package, unit))
+    return False, candidates
 
 
 def count_public_names(root: Path, spec: StructureSpec, unit: str) -> int | None:
     """Number of names in the unit's readable `__all__`, or None when it has none."""
-    for candidate in _unit_interface_candidates(root, spec, unit):
-        interface_file = find_interface_file(candidate.parent, (candidate.name,))
+    workspace, candidates = _unit_module_candidates(root, spec, unit)
+    for module_parts in candidates:
+        interface_file = find_interface_file(root, unit, module_parts, workspace=workspace)
         if interface_file is None:
             continue
         export_list = read_unit_exports(interface_file).export_list

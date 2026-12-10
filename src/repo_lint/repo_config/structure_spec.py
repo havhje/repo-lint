@@ -266,9 +266,7 @@ def _parse_layers(layers_table: dict[str, Any]) -> LayerSpec:
                 raise ConfigError(
                     "[layers.public] keys in structure.toml must be non-empty strings."
                 )
-            public[unit] = frozenset(
-                _expect_str_list(inner_modules, f"[layers.public].{unit}")
-            )
+            public[unit] = frozenset(_expect_str_list(inner_modules, f"[layers.public].{unit}"))
 
     return LayerSpec(
         order=order,

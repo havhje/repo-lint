@@ -7,7 +7,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from repo_lint.data_models import Diagnostic, LayerSpec
-from repo_lint.repo_config import UnitExports, normalize_rel_path, read_unit_exports
+from repo_lint.repo_config import (
+    UnitExports,
+    find_interface_file,
+    normalize_rel_path,
+    read_unit_exports,
+)
 
 
 @dataclass(frozen=True)
@@ -38,16 +43,8 @@ class _PublicInterfaceCheck:
         self.known_units = known_units
         self.exports_by_file: dict[Path, UnitExports] = {}
 
-    def _interface_file(self, unit: str, base: tuple[str, ...]) -> Path | None:
-        if self.pkg_name is not None:
-            search_dir = self.root / "src"
-        else:
-            search_dir = self.root / "packages" / unit / "src"
-        module_dir = search_dir.joinpath(*base)
-        if module_dir.is_dir():
-            return module_dir / "__init__.py"
-        module_file = module_dir.with_name(module_dir.name + ".py")
-        return module_file if module_file.is_file() else None
+    def _interface_file(self, unit: str, module_parts: tuple[str, ...]) -> Path | None:
+        return find_interface_file(self.root, unit, module_parts, workspace=self.pkg_name is None)
 
     def _split_target(self, parts: tuple[str, ...]) -> _UnitTarget | None:
         """Split an imported module path into its unit, the unit's own module, and the rest."""
@@ -98,16 +95,30 @@ class _PublicInterfaceCheck:
             message=(
                 f"Import reaches inside unit '{target.unit}': '{source.unit}' imports the "
                 f"inner module '{base}.{inner_name}'; with [layers].public_only = true other "
-                f"units may import only from '{base}' itself."
+                f"units may import only from its public interface '{base}'."
             ),
             fix=(
                 f"In {source.rel_path}:{line}, import from the unit's top level instead "
-                f"({suggestion}); if the name is meant to be public, re-export it in "
-                f"{interface} (import it there and list it in __all__). For a deliberate "
-                f'exception add "{inner_name}" to [layers.public].{target.unit} in '
-                "structure.toml."
+                f"({suggestion}); if the name is meant to be public, import it in "
+                f"{interface}, and list it in __all__ if that file defines one. For a "
+                f'deliberate exception add "{inner_name}" to [layers.public].{target.unit} '
+                "in structure.toml."
             ),
         )
+
+    @staticmethod
+    def _is_inner_module(package_init: Path, name: str) -> bool:
+        if package_init.name != "__init__.py":
+            return False
+        package_dir = package_init.parent
+        return (package_dir / name).is_dir() or (package_dir / f"{name}.py").is_file()
+
+    def _is_unbound_inner_module(self, package_init: Path, name: str) -> bool:
+        """True when `name` is a module in the package that its `__init__.py` does not offer."""
+        if not self._is_inner_module(package_init, name):
+            return False
+        exports = self._exports(package_init)
+        return name not in (exports.export_list or ()) and name not in exports.bound_names
 
     def _check_name(
         self, source: UnitImports, line: int, target: _UnitTarget, name: str
@@ -116,55 +127,79 @@ class _PublicInterfaceCheck:
         if name == "*":
             return None
         interface_file = target.interface_file
-        interface = normalize_rel_path(interface_file, root=self.root)
-        exports = self._exports(interface_file)
-        unit_dir = interface_file.parent
-        is_inner_module = interface_file.name == "__init__.py" and (
-            (unit_dir / name).is_dir() or (unit_dir / f"{name}.py").is_file()
-        )
+        is_inner_module = self._is_inner_module(interface_file, name)
         if is_inner_module and self._is_escaped(target, (name,)):
             return None
+        interface = normalize_rel_path(interface_file, root=self.root)
+        exports = self._exports(interface_file)
         if exports.export_list is not None and name in exports.export_list:
             return None
-        if is_inner_module and name not in exports.bound_names:
+        if self._is_unbound_inner_module(interface_file, name):
             return self._reaches_inside(
                 source, line, target, (name,), f"from {'.'.join(target.base)} import <name>"
             )
+        where = f"{source.rel_path}:{line}"
         if exports.export_list is not None:
+            escape = (
+                f', or add "{name}" to [layers.public].{target.unit} in structure.toml '
+                "for a deliberate exception"
+                if is_inner_module
+                else ""
+            )
             return Diagnostic(
                 rule="RL005",
                 path=source.rel_path,
                 line=line,
                 message=(
-                    f"'{name}' is not a public name of unit '{target.unit}': __all__ in "
-                    f"{interface} does not list it ([layers].public_only = true)."
+                    f"'{name}' is not part of the public interface of unit '{target.unit}': "
+                    f"__all__ in {interface} does not list it ([layers].public_only = true)."
                 ),
                 fix=(
-                    f'Add "{name}" to __all__ in {interface} if it is meant to be public, '
-                    f"or stop importing it in {source.rel_path}:{line}."
+                    f'Add "{name}" to __all__ in {interface} if it is meant to be public'
+                    f"{escape}, or stop importing it in {where}."
                 ),
             )
         if name.startswith("_"):
+            define = f'Define __all__ in {interface} and list "{name}" in it'
+            is_dunder = name.startswith("__") and name.endswith("__")
             return Diagnostic(
                 rule="RL005",
                 path=source.rel_path,
                 line=line,
                 message=(
-                    f"'{name}' is not a public name of unit '{target.unit}': it starts with "
-                    f"an underscore and {interface} has no readable __all__ "
+                    f"'{name}' is not part of the public interface of unit '{target.unit}': "
+                    f"it starts with an underscore and {interface} has no readable __all__ "
                     "([layers].public_only = true)."
                 ),
                 fix=(
-                    f"Rename it without the leading underscore in {interface}, or define "
-                    f'__all__ there and list "{name}" in it, or stop importing it in '
-                    f"{source.rel_path}:{line}."
+                    f"{define}, or stop importing it in {where}."
+                    if is_dunder
+                    else (
+                        f"Rename it without the leading underscore in {interface}, or "
+                        f"{define[0].lower()}{define[1:]}, or stop importing it in {where}."
+                    )
                 ),
             )
         return None
 
-    def _absolute_module(
-        self, source: UnitImports, node: ast.ImportFrom
-    ) -> tuple[str, ...] | None:
+    def _check_escaped_module(
+        self, source: UnitImports, node: ast.ImportFrom, target: _UnitTarget
+    ) -> list[Diagnostic]:
+        """An escaped sub-package is open itself; the modules inside it are not."""
+        escaped_file = self._interface_file(target.unit, (*target.base, *target.inner))
+        if escaped_file is None:
+            return []
+        found: list[Diagnostic] = []
+        for alias in node.names:
+            inner = (*target.inner, alias.name)
+            if self._is_escaped(target, inner):
+                continue
+            if self._is_unbound_inner_module(escaped_file, alias.name):
+                suggestion = f"from {'.'.join(target.base)} import <name>"
+                found.append(self._reaches_inside(source, node.lineno, target, inner, suggestion))
+        return found
+
+    def _absolute_module(self, source: UnitImports, node: ast.ImportFrom) -> tuple[str, ...] | None:
         module_parts = tuple(node.module.split(".")) if node.module else ()
         if node.level == 0:
             return module_parts or None
@@ -200,12 +235,13 @@ class _PublicInterfaceCheck:
         if target is None or target.unit == source.unit:
             return found
         if target.inner:
-            if not self._is_escaped(target, target.inner):
-                names = ", ".join(alias.name for alias in node.names)
-                suggestion = f"from {'.'.join(target.base)} import {names}"
-                found.append(
-                    self._reaches_inside(source, node.lineno, target, target.inner, suggestion)
-                )
+            if self._is_escaped(target, target.inner):
+                return self._check_escaped_module(source, node, target)
+            names = ", ".join(alias.name for alias in node.names)
+            suggestion = f"from {'.'.join(target.base)} import {names}"
+            found.append(
+                self._reaches_inside(source, node.lineno, target, target.inner, suggestion)
+            )
             return found
         for alias in node.names:
             diagnostic = self._check_name(source, node.lineno, target, alias.name)

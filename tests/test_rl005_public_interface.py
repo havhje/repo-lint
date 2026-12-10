@@ -447,3 +447,140 @@ def test_map_shows_public_name_count_for_units_with_an_export_list(
         "  1  pricing — Prices.",
         "  0  money_types",
     ]
+
+
+def test_mapped_hyphenated_workspace_package_is_located_by_rule_and_map(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write(
+        tmp_path,
+        {
+            "structure.toml": (
+                "[layers]\npublic_only = true\n\n"
+                '[layers.order]\n"dash-lib" = 0\napp = 1\n\n'
+                '[layers.module_map]\ndash_lib = "dash-lib"\n'
+            ),
+            "packages/dash-lib/src/dash_lib/__init__.py": "pub = other = 1\n__all__ = ['pub']\n",
+            "packages/dash-lib/src/dash_lib/inner_part.py": "",
+            "packages/app/src/app/__init__.py": "",
+            "packages/app/src/app/main_flow.py": (
+                "from dash_lib import pub\n"
+                "from dash_lib import other\n"
+                "from dash_lib.inner_part import x\n"
+            ),
+            # A same-named directory in an unrelated src package must not be picked up.
+            "src/elsewhere/app/__init__.py": "__all__ = ['a', 'b', 'c']\n",
+        },
+    )
+
+    diagnostics = _rl005(tmp_path)
+
+    assert _where(diagnostics) == [
+        ("packages/app/src/app/main_flow.py", 2),
+        ("packages/app/src/app/main_flow.py", 3),
+    ]
+    assert 'Add "other" to __all__ in packages/dash-lib/src/dash_lib/__init__.py' in (
+        diagnostics[0].fix
+    )
+
+    assert main(["--map", "--root", str(tmp_path)]) == 0
+    assert capsys.readouterr().out.splitlines()[-2:] == [
+        "  1  app",
+        "  0  dash-lib (1 public name)",
+    ]
+
+
+def test_escaped_sub_package_does_not_open_the_modules_inside_it(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        {
+            "structure.toml": (
+                '[layers]\npackage = "shop"\npublic_only = true\n\n'
+                '[layers.public]\ncore_lib = ["sub_pkg"]\n'
+            ),
+            "src/shop/__init__.py": "",
+            "src/shop/core_lib/__init__.py": "",
+            "src/shop/core_lib/sub_pkg/__init__.py": (
+                "from shop.core_lib.sub_pkg import bound_mod\n\nvalue = 1\n"
+            ),
+            "src/shop/core_lib/sub_pkg/deep_mod.py": "d = 1\n",
+            "src/shop/core_lib/sub_pkg/bound_mod.py": "",
+            "src/shop/checkout/__init__.py": "",
+            "src/shop/checkout/basket_total.py": (
+                "from shop.core_lib.sub_pkg import value, bound_mod\n"
+                "from shop.core_lib.sub_pkg import deep_mod\n"
+                "from shop.core_lib.sub_pkg.deep_mod import d\n"
+                "from ..core_lib.sub_pkg import deep_mod as relative\n"
+            ),
+        },
+    )
+
+    diagnostics = _rl005(tmp_path)
+
+    assert _where(diagnostics) == [
+        ("src/shop/checkout/basket_total.py", 2),
+        ("src/shop/checkout/basket_total.py", 3),
+        ("src/shop/checkout/basket_total.py", 4),
+    ]
+    for finding in diagnostics:
+        assert "'shop.core_lib.sub_pkg.deep_mod'" in finding.message
+        assert 'add "sub_pkg.deep_mod" to [layers.public].core_lib' in finding.fix
+
+
+def test_fix_texts_fit_the_interface_file_they_point_at(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        {
+            "structure.toml": PUBLIC_ONLY,
+            "src/shop/__init__.py": "",
+            "src/shop/plain_unit/__init__.py": "__version__ = '1'\n",
+            "src/shop/plain_unit/inner_part.py": "x = 1\n",
+            "src/shop/listed_unit/__init__.py": (
+                "from shop.listed_unit import bound_part\n\n__all__ = ['thing']\nthing = 1\n"
+            ),
+            "src/shop/listed_unit/bound_part.py": "",
+            "src/shop/checkout/__init__.py": "",
+            "src/shop/checkout/basket_total.py": (
+                "from shop.plain_unit.inner_part import x\n"
+                "from shop.plain_unit import __version__\n"
+                "from shop.listed_unit import bound_part\n"
+            ),
+        },
+    )
+
+    reach_inside, dunder, bound_module = _rl005(tmp_path)
+
+    assert "public interface" in reach_inside.message
+    assert (
+        "import it in src/shop/plain_unit/__init__.py, and list it in __all__ if that file "
+        "defines one"
+    ) in reach_inside.fix
+
+    assert "'__version__'" in dunder.message
+    assert "public interface" in dunder.message
+    assert "ename" not in dunder.fix
+    assert (
+        'Define __all__ in src/shop/plain_unit/__init__.py and list "__version__" in it'
+    ) in dunder.fix
+
+    assert "public interface" in bound_module.message
+    assert 'Add "bound_part" to __all__ in src/shop/listed_unit/__init__.py' in bound_module.fix
+    assert 'add "bound_part" to [layers.public].listed_unit in structure.toml' in bound_module.fix
+
+
+def test_export_list_touched_in_an_unknown_way_is_not_readable(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        {
+            "structure.toml": PUBLIC_ONLY,
+            **SHOP_UNITS,
+            "src/shop/pricing/__init__.py": (
+                "from shop.pricing.price_table import RATE, price_of\n"
+                "__all__ = ['price_of']\n"
+                "__all__.sort()\n"
+            ),
+            "src/shop/checkout/basket_total.py": "from shop.pricing import RATE\n",
+        },
+    )
+
+    assert _rl005(tmp_path) == []
