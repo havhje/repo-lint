@@ -284,7 +284,7 @@ def _parse_import_nodes(source_file: _SourceUnitFile) -> list[ast.Import | ast.I
     try:
         text = source_file.abs_path.read_text(encoding="utf-8")
         tree = ast.parse(text, filename=str(source_file.abs_path))
-    except (OSError, UnicodeDecodeError, SyntaxError):
+    except (OSError, UnicodeDecodeError, SyntaxError, RecursionError, MemoryError, ValueError):
         return []
     import_nodes = [
         node for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom))
@@ -368,14 +368,13 @@ def _iter_unit_imports(
                 yield source_file, node, target_unit
 
 
-def build_unit_import_graph(root: Path, spec: StructureSpec | None) -> UnitImportGraph:
+def build_unit_import_graph(root: Path, spec: StructureSpec) -> UnitImportGraph:
     """Return the units RL005 sees under `root` and the imports between them, with counts.
 
     Works without `[layers]`. The graph is empty when no Python package is found.
     """
-    effective_spec = spec if spec is not None else StructureSpec()
-    layers = effective_spec.layers if effective_spec.layers is not None else LayerSpec()
-    pkg_name, unit_files = _collect_unit_files(root, effective_spec, layers)
+    layers = spec.layers if spec.layers is not None else LayerSpec()
+    pkg_name, unit_files = _collect_unit_files(root, spec, layers)
 
     counts: dict[tuple[str, str], int] = {}
     for source_file, _node, target_unit in _iter_unit_imports(unit_files, pkg_name, layers):

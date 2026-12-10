@@ -116,7 +116,9 @@ def _ordered_units(spec: StructureSpec, graph: UnitImportGraph) -> list[str]:
     return sorted(graph.units, key=lambda unit: (unit not in order, -order.get(unit, 0), unit))
 
 
-def _format_unit_imports(spec: StructureSpec, graph: UnitImportGraph) -> list[str]:
+def _format_unit_imports(
+    spec: StructureSpec, graph: UnitImportGraph, *, short: bool = False
+) -> list[str]:
     if not graph.units:
         return []
     lines = ["Unit imports (uses / used by; numbers count import statements):"]
@@ -125,8 +127,10 @@ def _format_unit_imports(spec: StructureSpec, graph: UnitImportGraph) -> list[st
         used_by = [f"{edge.source} ({edge.count})" for edge in graph.edges if edge.target == unit]
         marks = ("" if used_by else " [no importers]") + ("" if uses else " [imports nothing]")
         lines.append(f"  {unit}{marks}")
-        lines.append(f"    uses: {', '.join(uses) or '(none)'}")
-        lines.append(f"    used by: {', '.join(used_by) or '(none)'}")
+        if uses or not short:
+            lines.append(f"    uses: {', '.join(uses) or '(none)'}")
+        if used_by or not short:
+            lines.append(f"    used by: {', '.join(used_by) or '(none)'}")
     return lines
 
 
@@ -139,9 +143,9 @@ def format_structure_map(
     """Render `StructureSpec` as a human-readable repository structure map.
 
     With `graph`, each unit also gets a `uses` / `used by` line. `short` keeps only the
-    tree with purposes and those unit lines.
+    tree with purposes and those unit lines, and leaves out a line that would say `(none)`.
     """
-    unit_lines = _format_unit_imports(spec, graph) if graph is not None else []
+    unit_lines = _format_unit_imports(spec, graph, short=short) if graph is not None else []
     tree_lines = _format_tree(spec)
 
     if short:
@@ -174,12 +178,9 @@ def format_structure_map(
     return "\n".join(lines)
 
 
-def structure_map_to_dict(
-    spec: StructureSpec, graph: UnitImportGraph | None = None
-) -> dict[str, object]:
+def structure_map_to_dict(spec: StructureSpec, graph: UnitImportGraph) -> dict[str, object]:
     """Return the structure map and unit import graph as JSON-ready data."""
     order = spec.layers.order if spec.layers is not None else {}
-    effective_graph = graph if graph is not None else UnitImportGraph()
     return {
         "directories": [
             {
@@ -196,16 +197,16 @@ def structure_map_to_dict(
         "graph": {
             "units": [
                 {
-                    "name": unit,
+                    "unit": unit,
                     "purpose": _unit_purpose(unit, spec),
-                    "uses": [e.target for e in effective_graph.edges if e.source == unit],
-                    "used_by": [e.source for e in effective_graph.edges if e.target == unit],
+                    "uses": [e.target for e in graph.edges if e.source == unit],
+                    "used_by": [e.source for e in graph.edges if e.target == unit],
                 }
-                for unit in _ordered_units(spec, effective_graph)
+                for unit in _ordered_units(spec, graph)
             ],
             "edges": [
                 {"from": edge.source, "to": edge.target, "imports": edge.count}
-                for edge in effective_graph.edges
+                for edge in graph.edges
             ],
         },
     }

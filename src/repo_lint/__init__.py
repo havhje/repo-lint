@@ -16,8 +16,11 @@ from repo_lint.data_models import (
     StructureSpec,
     ToolDiffResult,
     ToolExecutionError,
+    UnitImportEdge,
+    UnitImportGraph,
 )
 from repo_lint.lint_rules import ALL_RULES, LINE_SCOPED_RULES, RULE_CHECKS, RULE_TITLES
+from repo_lint.lint_rules.import_layers_rule import build_unit_import_graph
 from repo_lint.lint_run.changed_lines_filter import (
     compute_diff_scope,
     filter_diagnostics_for_diff,
@@ -33,7 +36,7 @@ from repo_lint.lint_run.rule_runner import (
 )
 from repo_lint.lint_run.tool_diff_checks import run_ruff_diff, run_ty_diff
 from repo_lint.repo_config.path_exclusions import SKIP_DIRS, is_excluded
-from repo_lint.repo_config.structure_map import format_structure_map
+from repo_lint.repo_config.structure_map import format_structure_map, structure_map_to_dict
 from repo_lint.repo_config.structure_spec import is_governed_structural_dir, load_structure_spec
 from repo_lint.starter_repo.starter_scaffold import (
     InitAction,
@@ -66,9 +69,12 @@ __all__ = [
     "StructureSpec",
     "ToolDiffResult",
     "ToolExecutionError",
+    "UnitImportEdge",
+    "UnitImportGraph",
     "VALID_LEVELS",
     "__version__",
     "apply_finding_levels",
+    "build_unit_import_graph",
     "compute_diff_scope",
     "filter_diagnostics_for_diff",
     "format_human",
@@ -85,4 +91,5 @@ __all__ = [
     "run_ruff_diff",
     "run_rules",
     "run_ty_diff",
+    "structure_map_to_dict",
 ]

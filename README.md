@@ -46,7 +46,7 @@ By default, `repo-lint` targets the current working directory (`--root` override
 | `--check-ty-diff` | Run `ty check` on diff-scoped Python files and report `error` findings on changed/untracked lines (requires `--diff`). |
 | `--report-only` | Print findings as usual (errors and advice), but exit `0` instead of `1` when findings exist (still exits `2` on config/CLI/tool errors). |
 | `--rules LIST` | Comma-separated subset of rules to run (e.g. `--rules RL001,RL004`). |
-| `--json` | Emit structured JSON output (`mode`, `root`, `rules`, `total`, `counts`, `diagnostics`, plus optional `ruff_diff` / `ty_diff`). Each diagnostic carries `rule`, `path`, `line`, `message`, `fix`, and `level` (`"error"` or `"advice"`); `total` and `counts` count both levels, while `error_total` and `advice_total` count each level. Use the exit code to decide whether a run failed; `error_total` is the number of rule errors and does not include `ruff_diff` / `ty_diff` results. With `--map`, emits the map as JSON instead (`directories`, `import_chain`, `graph`). |
+| `--json` | Emit structured JSON output (`mode`, `root`, `rules`, `total`, `counts`, `diagnostics`, plus optional `ruff_diff` / `ty_diff`). Each diagnostic carries `rule`, `path`, `line`, `message`, `fix`, and `level` (`"error"` or `"advice"`); `total` and `counts` count both levels, while `error_total` and `advice_total` count each level. Use the exit code to decide whether a run failed; `error_total` is the number of rule errors and does not include `ruff_diff` / `ty_diff` results. With `--map`, emits the map as JSON instead (`mode`, `root`, `directories`, `import_chain`, `graph`). |
 | `--root PATH` | Target repository root (defaults to the current working directory). |
 
 ### Subcommand `init`
@@ -84,25 +84,26 @@ src/ — Source packages.
 Unit imports (uses / used by; numbers count import statements):
   entry_points [no importers]
     uses: core_logic (2), data_models (1)
-    used by: (none)
   core_logic
     uses: data_models (1)
     used by: entry_points (2)
   data_models [imports nothing]
-    uses: (none)
     used by: core_logic (1), entry_points (1)
 ```
 
 - `uses` lists the units a unit imports; `used by` lists the units that import it. The number is how many import statements make up that link.
-- `[no importers]` marks a unit nothing else imports (an entry point, or dead code). `[imports nothing]` marks a unit that imports no other unit.
+- `[no importers]` marks a unit that no other unit in the graph imports. That is normal for an entry point; elsewhere it is worth a look, but check the workspace note below before calling it dead code. `[imports nothing]` marks a unit that imports no other unit.
 - Units are listed top of the import chain first; units without a place in `[layers.order]` follow by name. Without `[layers.order]`, all units are listed by name.
-- Imports that break the layer order are part of the graph too; `RL005` reports them.
-- `--map` without `--short` prints the same tree and unit lines, plus the header, defaults, facets and the import chain. `--short` is meant for pasting into an agent's context.
+- The graph covers units that have Python source files. A unit that is only named in `[layers.order]` shows in the import chain but not in the graph, and imports of it are not counted. Between units that do have files, imports that break the layer order are in the graph too; `RL005` reports them.
+- Workspace packages are matched by directory name. A package directory with a hyphen (`packages/core-lib`, imported as `core_lib`) shows as isolated unless you set `core_lib = "core-lib"` under `[layers.module_map]`.
+- `--map` without `--short` prints the same tree, plus the header, defaults, facets, the import chain, and both lines for every unit (`uses: (none)` / `used by: (none)` where empty). `--short` leaves the empty lines out and is meant for an agent's context.
 
-`repo-lint --map --json` emits the map as JSON (`--short` makes no difference here):
+`repo-lint --map --json` emits the map as JSON (`--short` makes no difference here). Before this, `--map --json` printed the text map. The example is shortened to one entry per list:
 
 ```json
 {
+  "mode": "map",
+  "root": "/path/to/repo",
   "directories": [
     {"path": "src", "purpose": "Source packages.", "router": false}
   ],
@@ -111,7 +112,7 @@ Unit imports (uses / used by; numbers count import statements):
   ],
   "graph": {
     "units": [
-      {"name": "entry_points", "purpose": "Ways in.", "uses": ["core_logic", "data_models"], "used_by": []}
+      {"unit": "entry_points", "purpose": "Ways in.", "uses": ["core_logic", "data_models"], "used_by": []}
     ],
     "edges": [
       {"from": "entry_points", "to": "core_logic", "imports": 2}
@@ -120,7 +121,7 @@ Unit imports (uses / used by; numbers count import statements):
 }
 ```
 
-`graph.edges` holds one entry per pair of units, sorted by `from` then `to`. `import_chain` is empty without `[layers.order]`, and `graph.units` and `graph.edges` are empty when no Python package is found.
+The JSON map is a subset of the text map: it does not yet carry defaults, facets, or per-directory `max_files` / allowed subdirectories. `graph.edges` holds one entry per pair of units, sorted by `from` then `to`. `import_chain` is empty without `[layers.order]`, and `graph.units` and `graph.edges` are empty when no Python package is found.
 
 ## Rule catalog (`RL001`–`RL007`)
 

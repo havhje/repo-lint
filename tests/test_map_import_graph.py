@@ -5,10 +5,10 @@ from pathlib import Path
 
 import pytest
 
+import repo_lint
 from repo_lint.entry_points.command_line import main, render_structure_map
 from repo_lint.lint_rules.import_layers_rule import build_unit_import_graph
 from repo_lint.lint_run.rule_runner import run_rules
-from repo_lint.repo_config.structure_map import format_structure_map
 from repo_lint.repo_config.structure_spec import load_structure_spec
 
 THREE_UNIT_TOML = """
@@ -32,6 +32,17 @@ data_models = 0
 core_logic = 1
 entry_points = 2
 """
+
+THREE_UNIT_SHORT_GRAPH_LINES = [
+    "Unit imports (uses / used by; numbers count import statements):",
+    "  entry_points [no importers]",
+    "    uses: core_logic (2), data_models (1)",
+    "  core_logic",
+    "    uses: data_models (1)",
+    "    used by: entry_points (2)",
+    "  data_models [imports nothing]",
+    "    used by: core_logic (1), entry_points (1)",
+]
 
 THREE_UNIT_GRAPH_LINES = [
     "Unit imports (uses / used by; numbers count import statements):",
@@ -119,7 +130,7 @@ def test_map_short_prints_only_tree_and_unit_lines(
         "    entry_points/ — Ways in.",
         "    core_logic/ — The work.",
         "",
-        *THREE_UNIT_GRAPH_LINES,
+        *THREE_UNIT_SHORT_GRAPH_LINES,
     ]
     assert render_structure_map(tmp_path, short=True) + "\n" == out
 
@@ -131,22 +142,24 @@ def test_map_json_has_units_and_edges_with_counts(
 
     payload = json.loads(_run_map(capsys, "--json", "--root", str(tmp_path)))
 
+    assert payload["mode"] == "map"
+    assert payload["root"] == str(tmp_path.resolve())
     assert payload["graph"] == {
         "units": [
             {
-                "name": "entry_points",
+                "unit": "entry_points",
                 "purpose": "Ways in.",
                 "uses": ["core_logic", "data_models"],
                 "used_by": [],
             },
             {
-                "name": "core_logic",
+                "unit": "core_logic",
                 "purpose": "The work.",
                 "uses": ["data_models"],
                 "used_by": ["entry_points"],
             },
             {
-                "name": "data_models",
+                "unit": "data_models",
                 "purpose": "",
                 "uses": [],
                 "used_by": ["core_logic", "entry_points"],
@@ -182,14 +195,17 @@ def test_map_marks_a_unit_nothing_imports_and_that_imports_nothing(
 
     out = _run_map(capsys, "--short", "--root", str(tmp_path))
 
-    assert out.splitlines()[-3:] == [
+    assert out.splitlines()[-1] == "  lonely_unit [no importers] [imports nothing]"
+
+    full = _run_map(capsys, "--root", str(tmp_path))
+    assert full.splitlines()[-3:] == [
         "  lonely_unit [no importers] [imports nothing]",
         "    uses: (none)",
         "    used by: (none)",
     ]
 
     units = json.loads(_run_map(capsys, "--json", "--root", str(tmp_path)))["graph"]["units"]
-    assert units[-1] == {"name": "lonely_unit", "purpose": "", "uses": [], "used_by": []}
+    assert units[-1] == {"unit": "lonely_unit", "purpose": "", "uses": [], "used_by": []}
 
 
 def test_map_derives_the_graph_without_layers(
@@ -217,7 +233,7 @@ def test_map_derives_the_graph_without_layers(
 
     payload = json.loads(_run_map(capsys, "--json", "--root", str(tmp_path)))
     assert payload["import_chain"] == []
-    assert [unit["name"] for unit in payload["graph"]["units"]] == [
+    assert [unit["unit"] for unit in payload["graph"]["units"]] == [
         "core_logic",
         "data_models",
         "entry_points",
@@ -256,16 +272,14 @@ core_alias = "core"
 
     out = _run_map(capsys, "--short", "--root", str(tmp_path))
 
-    assert out.splitlines()[-10:] == [
+    assert out.splitlines()[-8:] == [
         "Unit imports (uses / used by; numbers count import statements):",
         "  app [no importers]",
         "    uses: adapters (1), core (1)",
-        "    used by: (none)",
         "  adapters",
         "    uses: core (2)",
         "    used by: app (1)",
         "  core [imports nothing]",
-        "    uses: (none)",
         "    used by: adapters (2), app (1)",
     ]
 
@@ -283,19 +297,80 @@ def test_map_without_a_python_package_prints_as_before(
 ) -> None:
     _write(
         tmp_path / "structure.toml",
-        '[roots]\nallowed = ["docs"]\n\n[roots.purpose]\ndocs = "Documentation."\n',
+        """
+[roots]
+allowed = ["docs", "data"]
+
+[roots.purpose]
+data = "Input files."
+
+[facets]
+status = ["active", "archived"]
+
+[defaults]
+max_files_per_code_dir = 8
+
+[dirs."docs"]
+purpose = "Docs router."
+role = "router"
+allowed_subdirs = ["agents", "adr"]
+
+[dirs."docs/agents"]
+purpose = "Agent docs."
+
+[dirs."data/raw_files"]
+purpose = "Untouched input."
+max_files = 5
+""".lstrip(),
     )
-    spec = load_structure_spec(tmp_path)
-    assert spec is not None
+    tree_lines = [
+        "docs/ [router] \u2014 Docs router. (allowed: agents, adr)",
+        "  agents/ \u2014 Agent docs.",
+        "data/ \u2014 Input files.",
+        "  raw_files/ [max_files=5] \u2014 Untouched input.",
+    ]
 
-    out = _run_map(capsys, "--root", str(tmp_path))
-    assert out.rstrip("\n") == format_structure_map(spec)
-    assert "Unit imports" not in out
-
-    assert _run_map(capsys, "--short", "--root", str(tmp_path)) == "docs/ — Documentation.\n"
+    assert _run_map(capsys, "--root", str(tmp_path)).splitlines() == [
+        "Repository structure map (structure.toml)",
+        (
+            "Defaults: max_files_per_code_dir=8 "
+            "(code files per implementation dir, excluding __init__.py and tests/docs/data/assets)"
+        ),
+        "Facets:",
+        "  status: active, archived",
+        "",
+        *tree_lines,
+    ]
+    assert _run_map(capsys, "--short", "--root", str(tmp_path)).splitlines() == tree_lines
 
     payload = json.loads(_run_map(capsys, "--json", "--root", str(tmp_path)))
     assert payload["graph"] == {"units": [], "edges": []}
+
+
+def test_map_and_rl005_survive_a_file_the_parser_cannot_handle(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _three_unit_package(tmp_path)
+    too_deep = "x = " + "+".join(["1"] * 100_000) + "\n"
+    with pytest.raises(RecursionError):
+        compile(too_deep, "too_deep.py", "exec")
+    _write(tmp_path / "src" / "app" / "core_logic" / "too_deep.py", too_deep)
+
+    out = _run_map(capsys, "--short", "--root", str(tmp_path))
+
+    assert out.splitlines()[-8:] == THREE_UNIT_SHORT_GRAPH_LINES
+    assert run_rules(tmp_path, selected_rules=["RL005"]) == []
+
+
+def test_package_exports_the_map_graph_names() -> None:
+    for name in (
+        "UnitImportEdge",
+        "UnitImportGraph",
+        "build_unit_import_graph",
+        "structure_map_to_dict",
+    ):
+        assert name in repo_lint.__all__
+        assert hasattr(repo_lint, name)
 
 
 def test_map_graph_keeps_imports_that_break_the_layer_order(tmp_path: Path) -> None:
@@ -305,6 +380,7 @@ def test_map_graph_keeps_imports_that_break_the_layer_order(tmp_path: Path) -> N
         "from app.entry_points import command_line\n",
     )
     spec = load_structure_spec(tmp_path)
+    assert spec is not None
 
     graph = build_unit_import_graph(tmp_path, spec)
 

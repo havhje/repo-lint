@@ -124,7 +124,8 @@ def render_structure_map(root: Path, *, short: bool = False, as_json: bool = Fal
         raise ConfigError(f"Missing structure.toml in {root}.")
     graph = build_unit_import_graph(root, spec)
     if as_json:
-        return json.dumps(structure_map_to_dict(spec, graph), indent=2)
+        payload = {"mode": "map", "root": str(root), **structure_map_to_dict(spec, graph)}
+        return json.dumps(payload, indent=2)
     return format_structure_map(spec, graph, short=short)
 
 
