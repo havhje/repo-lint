@@ -12,6 +12,7 @@ from repo_lint.data_models import (
     ConfigError,
     DirSpec,
     FindingLevel,
+    InnerOrderSpec,
     LayerSpec,
     StructureSpec,
 )
@@ -138,6 +139,26 @@ def _parse_levels(lint_table: dict[str, Any]) -> dict[str, FindingLevel]:
     return levels
 
 
+def _parse_pass_through_allow(raw: dict[str, Any]) -> tuple[str, ...]:
+    """Parse `[pass_through].allow`: exact file or directory paths RL008 leaves alone."""
+    table = _expect_table(raw, "pass_through", "pass_through")
+    if "allow" not in table:
+        return ()
+    context = "[pass_through].allow"
+    allowed: list[str] = []
+    for idx, item in enumerate(_expect_str_list(table["allow"], context)):
+        cleaned = normalize_rel_path(item.strip())
+        if not cleaned:
+            raise ConfigError(f"{context}[{idx}] must not be empty in structure.toml.")
+        if any(ch in cleaned for ch in "*?["):
+            raise ConfigError(
+                f"{context}[{idx}] '{item}' in structure.toml must be an exact file or directory "
+                "path relative to the repository root; glob patterns are not supported."
+            )
+        allowed.append(cleaned)
+    return tuple(allowed)
+
+
 def _parse_dirs(dirs_table: dict[str, Any]) -> dict[str, DirSpec]:
     dirs: dict[str, DirSpec] = {}
     for raw_key, raw_entry in dirs_table.items():
@@ -238,6 +259,38 @@ def _check_min_not_above_max(dirs: dict[str, DirSpec], default_min: int, default
         )
 
 
+def _parse_inner_orders(layers_table: dict[str, Any]) -> dict[str, InnerOrderSpec]:
+    inside: dict[str, InnerOrderSpec] = {}
+    for unit, raw_inner in _expect_table(layers_table, "inside", "layers.inside").items():
+        if not isinstance(unit, str) or not unit:
+            raise ConfigError("[layers.inside] keys in structure.toml must be non-empty strings.")
+        context = f'layers.inside."{unit}"'
+        if not isinstance(raw_inner, dict):
+            raise ConfigError(f"[{context}] in structure.toml must be a TOML table.")
+        order: dict[str, int] = {}
+        for member, rank in _expect_table(raw_inner, "order", f"{context}.order").items():
+            if not isinstance(member, str) or not member:
+                raise ConfigError(
+                    f"[{context}.order] keys in structure.toml must be non-empty strings."
+                )
+            if "." in member or "/" in member:
+                raise ConfigError(
+                    f"[{context}.order] key '{member}' in structure.toml must be the name of "
+                    "a direct child of the unit: a module without '.py' or a sub-package, "
+                    "one level deep."
+                )
+            order[member] = _expect_int(rank, f"[{context}.order].{member}")
+        inside[unit] = InnerOrderSpec(
+            order=order,
+            require_all_units=(
+                _expect_bool(raw_inner["require_all_units"], f"[{context}].require_all_units")
+                if "require_all_units" in raw_inner
+                else False
+            ),
+        )
+    return inside
+
+
 def _parse_layers(layers_table: dict[str, Any]) -> LayerSpec:
     package = (
         _expect_str(layers_table["package"], "[layers].package")
@@ -309,6 +362,7 @@ def _parse_layers(layers_table: dict[str, Any]) -> LayerSpec:
         detect_cycles=detect_cycles,
         public_only=public_only,
         public=public,
+        inside=_parse_inner_orders(layers_table),
     )
 
 
@@ -527,6 +581,8 @@ def load_structure_spec(root: Path) -> StructureSpec | None:
     if "layers" in raw:
         layers = _parse_layers(_expect_table(raw, "layers", "layers"))
 
+    pass_through_allow = _parse_pass_through_allow(raw)
+
     spec = StructureSpec(
         allowed_roots=allowed_roots,
         ignore_roots=ignore_roots,
@@ -558,6 +614,7 @@ def load_structure_spec(root: Path) -> StructureSpec | None:
         min_words_dir=min_words_dir,
         word_count_exempt=word_count_exempt,
         layers=layers,
+        pass_through_allow=pass_through_allow,
     )
     return attach_gitignore_exclusions(root, spec)
 

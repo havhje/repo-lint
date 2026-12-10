@@ -36,7 +36,7 @@ purpose = "How a lint gets started: the repo-lint command line, the agent end-of
 purpose = "One lint run: select and run rules, format the report, filter to changed lines, and run ruff/ty on the diff."
 
 [dirs."src/repo_lint/lint_rules"]
-purpose = "The individual rule implementations and rule registry for RL001 through RL007, plus the unit import graph RL005 builds."
+purpose = "The individual rule implementations and rule registry for RL001 through RL008, plus the unit import graph RL005 builds."
 file_pattern = "^[a-z0-9]+(_[a-z0-9]+)+_rule\\.py$"
 
 [dirs."src/repo_lint/repo_config"]
@@ -74,3 +74,27 @@ lint_rules = 2
 lint_run = 3
 starter_repo = 3
 entry_points = 4
+
+# Import direction inside a unit: a module may only import siblings with a lower number.
+[layers.inside."repo_config"]
+require_all_units = true
+
+[layers.inside."repo_config".order]
+path_exclusions = 0
+unit_exports = 0
+structure_spec = 1
+structure_map = 2
+
+[layers.inside."lint_run"]
+require_all_units = true
+
+[layers.inside."lint_run".order]
+changed_lines_filter = 0
+tool_diff_checks = 0
+rule_runner = 1
+
+# Only the RL005 modules import each other; the other rule modules stay unlisted.
+[layers.inside."lint_rules".order]
+folder_imports_rule = 0
+public_interface_rule = 0
+import_layers_rule = 1

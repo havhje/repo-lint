@@ -8,6 +8,7 @@ from repo_lint.lint_rules.agent_docs_symlink_rule import check_rl003
 from repo_lint.lint_rules.comment_noise_rule import check_rl004
 from repo_lint.lint_rules.directory_purpose_rule import FLATNESS_EXEMPT_SEGMENTS, check_rl001
 from repo_lint.lint_rules.import_layers_rule import build_unit_import_graph, check_rl005
+from repo_lint.lint_rules.pass_through_module_rule import check_rl008
 from repo_lint.lint_rules.path_naming_rule import check_rl007
 from repo_lint.lint_rules.root_files_rule import check_rl002
 from repo_lint.lint_rules.sys_path_mutation_rule import check_rl006
@@ -22,6 +23,7 @@ ALL_RULES: tuple[str, ...] = (
     "RL005",
     "RL006",
     "RL007",
+    "RL008",
 )
 
 RULE_TITLES: dict[str, str] = {
@@ -32,6 +34,7 @@ RULE_TITLES: dict[str, str] = {
     "RL005": "Declarative layer boundaries",
     "RL006": "No runtime sys.path mutation",
     "RL007": "Deterministic naming guardrails",
+    "RL008": "Pass-through modules",
 }
 
 LINE_SCOPED_RULES: frozenset[str] = frozenset({"RL004", "RL005", "RL006"})
@@ -45,6 +48,7 @@ RULE_CHECKS: dict[str, RuleCheck] = {
     "RL005": check_rl005,
     "RL006": check_rl006,
     "RL007": check_rl007,
+    "RL008": check_rl008,
 }
 
 __all__ = [

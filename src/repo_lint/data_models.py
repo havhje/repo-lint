@@ -36,6 +36,11 @@ class Diagnostic:
     `level` is the default level the rule or sub-check declares for this finding:
     `LEVEL_ERROR` fails the run, `LEVEL_ADVICE` is reported without failing it.
     `[lint.levels]` in `structure.toml` can override it per rule ID.
+
+    `also_at` lists further `(path, line)` places that are part of the same finding,
+    such as the other imports of an import loop. Under `--diff` a line-scoped finding
+    is kept when any of its places changed. It is not part of `to_dict()` and does not
+    take part in comparing two findings.
     """
 
     rule: str
@@ -44,6 +49,7 @@ class Diagnostic:
     message: str
     fix: str
     level: FindingLevel = LEVEL_ERROR
+    also_at: tuple[tuple[str, int], ...] = field(default=(), compare=False)
 
     def __post_init__(self) -> None:
         if self.level not in VALID_LEVELS:
@@ -53,7 +59,9 @@ class Diagnostic:
             )
 
     def to_dict(self) -> dict[str, object]:
-        return asdict(self)
+        payload = asdict(self)
+        del payload["also_at"]
+        return payload
 
 
 @dataclass(frozen=True)
@@ -72,6 +80,14 @@ class DirSpec:
 
 
 @dataclass(frozen=True)
+class InnerOrderSpec:
+    """`[layers.inside."<unit>"]`: the import order of one unit's direct children."""
+
+    order: dict[str, int] = field(default_factory=dict)
+    require_all_units: bool = False
+
+
+@dataclass(frozen=True)
 class LayerSpec:
     """`[layers]` specification for RL005."""
 
@@ -84,6 +100,7 @@ class LayerSpec:
     detect_cycles: bool = True
     public_only: bool = False
     public: dict[str, frozenset[str]] = field(default_factory=dict)
+    inside: dict[str, InnerOrderSpec] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -122,6 +139,7 @@ class StructureSpec:
     min_words_dir: int = 1
     word_count_exempt: frozenset[str] = frozenset()
     layers: LayerSpec | None = None
+    pass_through_allow: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

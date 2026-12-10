@@ -116,7 +116,7 @@ def test_wheel_packaging_and_uvx_isolated_smoke(tmp_path: Path) -> None:
         check=False,
     )
     assert lint_proc.returncode == 0, lint_proc.stdout + lint_proc.stderr
-    assert "0 findings across 7 rules" in lint_proc.stdout
+    assert "0 findings across 8 rules" in lint_proc.stdout
 
 
 def test_self_dogfood_and_readme_completeness(capsys: pytest.CaptureFixture[str]) -> None:

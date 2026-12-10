@@ -9,7 +9,7 @@ Fast-growing Python repositories tend to drift toward flat directories, vague **
 `repo-lint` turns repository conventions into deterministic checks:
 
 - **Structure specification (`structure.toml`)**: Declares every **allowed root**, folder purpose, **router directory** boundary, **anti-flatness cap**, naming convention, and optional **layer boundary**.
-- **Actionable diagnostics (`RL001`–`RL007`)**: Every **diagnostic** reports a stable rule ID, repository-relative `path:line`, clear explanation, and exact remediation target.
+- **Actionable diagnostics (`RL001`–`RL008`)**: Every **diagnostic** reports a stable rule ID, repository-relative `path:line`, clear explanation, and exact remediation target.
 - **Diff ratchet (`--diff`)**: Evaluates changes against `git merge-base <git-ref> HEAD` (with `--no-renames`) so legacy repositories can enforce rules on newly added or modified files and lines from day one, alongside optional Ruff and `ty` diff checks.
 - **Starter template (`repo-lint init`)**: Idempotently scaffolds a compliant baseline repository (`pyproject.toml`, `structure.toml`, `GLOSSARY.md`, `AGENTS.md`, `CLAUDE.md` symlink, `src/<pkg>/`, `tests/`, `.github/workflows/ci.yml`) without overwriting existing files.
 - **Cross-harness stop hook (`repo-lint-hook`)**: Runs the diff ratchet with Ruff and `ty` diff checks on uncommitted changes when a coding agent ends its turn in Claude Code, Codex, Antigravity, or Pi. Silent outside repositories with a `structure.toml`, and fails open on unexpected errors.
@@ -97,6 +97,7 @@ Unit imports (uses / used by; numbers count import statements):
 - `(3 public names)` is the number of names in the unit's `__all__`. It is shown for every unit whose interface file (`__init__.py`, or the module itself for a top-level module unit) defines an `__all__` that can be read without running the code, whether or not `[layers].public_only` is set, and also on the unit's import chain line in the full map. A unit without a readable `__all__` shows no count. See [Public interface of a unit](#public-interface-of-a-unit).
 - Units are listed top of the import chain first; units without a place in `[layers.order]` follow by name. Without `[layers.order]`, all units are listed by name.
 - The graph covers units that have Python source files. A unit that is only named in `[layers.order]` shows in the import chain but not in the graph, and imports of it are not counted. Between units that do have files, imports that break the layer order are in the graph too; `RL005` reports them.
+- An inner order (`[layers.inside."<unit>".order]`) is printed under its unit in the import chain of the full map, top to bottom, one indented `number  member` line each. A unit that has an inner order but no place in `[layers.order]` follows at the end with `-` in place of its number; with no `[layers.order]` at all the section is headed `Inner orders`. The short map does not show inner orders. See [Imports inside a unit](#imports-inside-a-unit).
 - Workspace packages are matched by directory name. A package directory with a hyphen (`packages/core-lib`, imported as `core_lib`) shows as isolated unless you set `core_lib = "core-lib"` under `[layers.module_map]`.
 - `--map` without `--short` prints the same tree, plus the header, defaults, facets, the import chain, and both lines for every unit (`uses: (none)` / `used by: (none)` where empty). `--short` leaves the empty lines out and is meant for an agent's context.
 
@@ -124,9 +125,9 @@ Unit imports (uses / used by; numbers count import statements):
 }
 ```
 
-The JSON map is a subset of the text map: it does not yet carry defaults, facets, or per-directory `max_files` / `min_files` / allowed subdirectories. `graph.edges` holds one entry per pair of units, sorted by `from` then `to`. `public_names` is the number of names in the unit's `__all__`, or `null` when the unit has no readable `__all__`. `import_chain` is empty without `[layers.order]`, and `graph.units` and `graph.edges` are empty when no Python package is found.
+The JSON map is a subset of the text map: it does not yet carry defaults, facets, or per-directory `max_files` / `min_files` / allowed subdirectories. `graph.edges` holds one entry per pair of units, sorted by `from` then `to`. `public_names` is the number of names in the unit's `__all__`, or `null` when the unit has no readable `__all__`. An `import_chain` entry gets an `inside` list (`[{"member": "rule_runner", "rank": 1}]`, top to bottom) only when the unit declares an inner order; a unit with an inner order but no place in `[layers.order]` is listed last with `"rank": null`. `import_chain` is empty without `[layers.order]` and `[layers.inside]`, and `graph.units` and `graph.edges` are empty when no Python package is found.
 
-## Rule catalog (`RL001`–`RL007`)
+## Rule catalog (`RL001`–`RL008`)
 
 | Rule | Title | What it checks |
 |---|---|---|
@@ -134,9 +135,10 @@ The JSON map is a subset of the text map: it does not yet carry defaults, facets
 | `RL002` | Root and package layout hygiene | Flags loose `.py` or `.db` files at repository root (unless listed in `[layout].allow_root_files`) and verifies declared `[layout].package_roots` contain `pyproject.toml`, `src/`, `tests/`, and no loose `.py` files directly inside the package root. |
 | `RL003` | `AGENTS.md` and `CLAUDE.md` parity | Ensures every `CLAUDE.md` has a sibling `AGENTS.md` and is either a valid symlink to `AGENTS.md` or a regular file containing `@AGENTS.md`. |
 | `RL004` | Python comment hygiene | Tokenizes Python comments (`tokenize.COMMENT`, ignoring strings/docstrings) and flags decorative `# ----`/`# ====`/`# ####` banners, bare `# noqa` without explicit rule codes, and untracked `# HACK`/`# FIXME`/`# TEMPORARY` comments lacking `#<num>` or a URL. |
-| `RL005` | One-way imports between units | Checks AST `import` / `from ... import` statements (including relative imports) between workspace packages (`packages/*/src`) or single-package units (`src/<pkg>/<unit>`, a subpackage or a top-level module). Always reports import loops between units, even without `[layers]` (disable with `[layers].detect_cycles = false`). With `[layers.order]`, rejects upward or cross-layer imports; with `[layers].require_all_units = true`, every unit must be listed in the order. With `[layers].public_only = true`, an import from one unit into another must go through the unit itself (`import pkg.unit`, `from pkg import unit`, `from pkg.unit import name`); reaching an inner module is a finding, see [Public interface of a unit](#public-interface-of-a-unit). `repo-lint --map` prints the order top to bottom. |
+| `RL005` | One-way imports between units | Checks AST `import` / `from ... import` statements (including relative imports) between workspace packages (`packages/*/src`) or single-package units (`src/<pkg>/<unit>`, a subpackage or a top-level module). Always reports import loops between units, even without `[layers]` (disable with `[layers].detect_cycles = false`). With `[layers.order]`, rejects upward or cross-layer imports; with `[layers].require_all_units = true`, every unit must be listed in the order. With `[layers].public_only = true`, an import from one unit into another must go through the unit itself (`import pkg.unit`, `from pkg import unit`, `from pkg.unit import name`); reaching an inner module is a finding, see [Public interface of a unit](#public-interface-of-a-unit). Inside a unit, two more checks apply, see [Imports inside a unit](#imports-inside-a-unit): import loops between the modules and sub-packages of one folder are reported at level `advice` by default (off with `[layers].detect_cycles = false`, errors with `[lint.levels] RL005 = "error"`), and with `[layers.inside."<unit>".order]` a unit's direct children may import only lower-numbered siblings (level `error`). `repo-lint --map` prints the order top to bottom, with each inner order under its unit. |
 | `RL006` | No runtime `sys.path` mutation | Parses AST across source roots and forbids mutating calls (`append`, `insert`, `extend`, `remove`, `pop`, `clear`, `reverse`, `sort`) or assignments/deletions targeting `sys.path` (including `import sys as ...` and `from sys import path as ...`). |
 | `RL007` | Deterministic naming guardrails | Bans **junk-drawer names** (`utils`, `helpers`, `common`, `misc`, `shared`, `stuff`, `temp`, `tmp`, `old`, `new`, `v2`, `v3`, `final`, `backup`, `copy`) in code roots, enforces `[naming].code_case` (`snake_case` by default), optional `[naming].docs_case` under `docs/` and `skills/`, optional minimum word counts for code file and directory names (`min_words_file`, `min_words_dir`; words are split on `_` and `-`), and per-directory `file_pattern` / `subdir_pattern` regexes. |
+| `RL008` | Pass-through modules | Reports, at level `advice`, a Python module under the source roots (`[lint].source_paths`) that adds a layer to trace and no behaviour: either its body holds only re-exporting imports (`from x import name`, or `import x` handed on through `__all__` or `name = x.name`) and `__all__`, or every function in it is a single statement that returns or calls one imported function with the same arguments, unchanged. The finding names the module, the module(s) it forwards to, and the fix: import from the target directly and delete the module, or give it real behaviour. See [Pass-through modules](#pass-through-modules-rl008) for what is not reported and the allow list. |
 
 ### Finding levels
 
@@ -147,7 +149,7 @@ Every finding has a level:
 | `error` (default) | In the main findings group | `"level": "error"` | `1` |
 | `advice` | In its own `Advice (does not fail the run)` group after the errors | `"level": "advice"` | Not affected |
 
-A rule (or one sub-check inside a rule) declares its default level. All of `RL001`–`RL007` default to `error`, so nothing changes until you configure levels. Ruff and `ty` diff findings are always errors.
+A rule (or one sub-check inside a rule) declares its default level. `RL001`–`RL007` default to `error`, with one exception: the `RL005` sub-check for import loops between files in one folder defaults to `advice`, so a repository that passed before it existed keeps its exit code (see [Imports inside a unit](#imports-inside-a-unit)). `[lint.levels] RL005 = "error"` raises it together with every other `RL005` finding; there is no separate key for the sub-check. `RL008` defaults to `advice`, so it reports without changing the exit code until you raise it with `[lint.levels]`. Ruff and `ty` diff findings are always errors.
 
 Change levels per rule ID in `structure.toml`, in either direction, and turn advice output off if you do not want it:
 
@@ -162,6 +164,7 @@ show_advice = true
 
 [lint.levels]
 RL007 = "advice"   # report naming findings without failing the run
+RL008 = "error"    # make pass-through modules fail the run
 ```
 
 `[lint.levels].<RULE_ID>` sets every finding of that rule, including sub-checks that default to advice, so raising a rule to `"error"` also promotes any advice sub-check that rule has now or gains later. Lowering a rule to `"advice"` together with `show_advice = false` hides that rule's findings completely, and the run reports `0` findings.
@@ -172,7 +175,7 @@ In `--json`, `total` and `counts` include advice. Use the exit code to decide wh
 
 ## `structure.toml` reference
 
-All tables in `structure.toml` are optional. When `structure.toml` is absent, `RL001` is a no-op and `RL005` only reports import loops, while `RL002`, `RL003`, `RL004`, `RL006`, and `RL007` run with safe defaults. Invalid TOML, wrong types, limits `< 1`, invalid naming cases, invalid `[lint.levels]` values, or invalid regexes exit `2`.
+All tables in `structure.toml` are optional. When `structure.toml` is absent, `RL001` is a no-op and `RL005` only reports import loops, while `RL002`, `RL003`, `RL004`, `RL006`, `RL007`, and `RL008` run with safe defaults. Invalid TOML, wrong types, limits `< 1`, invalid naming cases, invalid `[lint.levels]` values, or invalid regexes exit `2`.
 
 Built-in exclusions always skip dot-files/dot-directories (`.git`, `.github`, `.venv`, `.scratch`, etc.), common build/cache directories (`__pycache__`, `.pytest_cache`, `.ruff_cache`, `.mypy_cache`, `node_modules`, `dist`, `build`), and Git-ignored paths inside Git repositories (disable via `[lint].respect_gitignore = false`). To lint chosen dot-directories, list them in `[lint].include_dot_dirs` (see [Linting dot-folders](#linting-dot-folders)).
 
@@ -226,7 +229,7 @@ package_roots = ["packages/*"]
 exclude = [".scratch", "dist", "build", "docs/archive"]
 respect_gitignore = true                   # skip untracked .gitignore paths automatically
 include_dot_dirs = [".config"]             # dot-folder names (globs ok) that rules may enter
-source_paths = ["src", "packages/*/src"]   # used by RL006, RL007
+source_paths = ["src", "packages/*/src"]   # used by RL006, RL007, RL008
 ruff_paths = ["src", "tests"]              # used by --check-ruff-diff
 ruff_extend_select = ["I", "UP"]           # layered via --extend-select
 ty_paths = ["src"]                         # used by --check-ty-diff
@@ -235,6 +238,10 @@ show_advice = true                         # false hides advice-level findings
 # Per-rule finding level: "error" fails the run, "advice" only reports (see Finding levels)
 [lint.levels]
 RL007 = "advice"
+
+# Pass-through modules RL008 leaves alone: exact file or directory paths, no globs
+[pass_through]
+allow = ["src/my_pkg/compat_shim.py", "src/my_pkg/legacy_api"]
 
 # Naming rules (RL007)
 [naming]
@@ -250,9 +257,10 @@ word_count_exempt = ["cli"]    # names skipped by the two word-count checks
 # Import layer boundaries (RL005)
 [layers]
 package = "my_pkg"             # optional for single-package mode under src/<package>/
-allow_same_layer = false       # applies to [layers.order] checks
+allow_same_layer = false       # applies to [layers.order] and [layers.inside] order checks
 require_all_units = true       # every unit must appear in [layers.order] or [layers.allow] (default false)
-detect_cycles = true           # report import loops between units, also without an order (default true)
+detect_cycles = true           # report import loops between units (error) and between files in one
+                               # folder (advice), also without an order (default true)
 public_only = true             # cross-unit imports must go through the unit's top level (default false)
 
 [layers.order]
@@ -272,7 +280,48 @@ services = ["report_builder"]  # allows my_pkg.services.report_builder
 [layers.module_map]
 # Optional mapping from imported top-level module name to layer unit
 external_models = "models"
+
+# Optional order inside one unit: its direct children (modules and sub-packages, names
+# without ".py"); a member imports only members with a lower number
+[layers.inside."services"]
+require_all_units = true       # every module and sub-package of the unit must be listed (default false)
+
+[layers.inside."services".order]
+report_store = 0
+report_builder = 1
 ```
+
+### Pass-through modules (`RL008`)
+
+A **pass-through module** only hands calls on to another module. Such modules often appear when a folder is split to get under the file cap. `RL008` reports them as advice; set `[lint.levels] RL008 = "error"` to make them fail the run.
+
+Reported, when the whole module is one of these:
+
+| Module shape | Example |
+|---|---|
+| Only re-exporting imports and `__all__` | `from my_pkg.order_core import place_order` and nothing else |
+| Every function forwards | `def place(order_id, amount): return order_core.place_order(order_id, amount)` |
+
+A docstring, `from __future__ import ...`, an `if TYPE_CHECKING:` block of imports, `__all__`, and re-binding an imported name (`place = order_core.place_order`) do not count as behaviour. A forwarding function may have a docstring, may `return` the call or only call it, and may `await` it. It passes every parameter exactly once, in its own place: positional arguments are the first parameters in declared order, a keyword carries the parameter of the same name (`amount=amount`), `*args` comes last after every positional parameter, and `**kwargs` is passed as `**kwargs`. A function without parameters that calls an imported function without arguments (`def make_client(): return core.make_client()`) fits this wording and is a hit.
+
+A bare `import x` counts as a re-export only when the module hands it on, through `__all__` or a re-binding. `from x import name` always counts.
+
+Not reported:
+
+- `__init__.py` and `conftest.py`, files outside the source roots (tests, scripts), non-Python files, and files that do not parse.
+- A module with a class definition (protocols and abstract base classes included) or any other statement: a constant, a module-level call, `try` / `except ImportError`, `if __name__ == "__main__":`.
+- A module where at least one function does something else: more than one statement, a changed, added, dropped, reordered or renamed argument (`core.total(b, a)`, `core.total(a=b, b=a)`, `core.total(a, tax=b)`), a parameter default, a decorator (`@overload`, `@abstractmethod`, `@cache`, ...), a changed result, or a body of `...`, `pass` or `raise NotImplementedError`.
+- A module whose functions call something that is not imported in that module (a builtin, a local name, a method of an argument): there is no other module to name.
+- A module with only bare imports (`import readline`, registration imports): these are imports for their side effect.
+- A type-only module: `from typing import TYPE_CHECKING` and an `if TYPE_CHECKING:` block of imports.
+- An empty module, a docstring-only module, and a module with only `from __future__` imports.
+- Files listed in `[pass_through].allow`. An entry is an exact file path or a directory path (everything under it), relative to the repository root. Glob patterns, empty entries and wrong types exit `2`.
+
+Expected hits to put in `[pass_through].allow`: a facade module such as an `api.py` that deliberately defines a package's public surface, and a module that gives a public name to a C extension.
+
+Only the source roots are scanned. A flat-layout package (at the repository root, not under `src/`) is scanned only when `[lint].source_paths` names it.
+
+The finding points at the first re-exporting import (re-export module) or the first function (forwarding module). The target is always a module: for `from my_pkg.order_core import client` and `client.send(x)` it is `my_pkg.order_core`. When the target lives in a source root the finding also names its file, for example `my_pkg.order_core (src/my_pkg/order_core.py)`. At most three targets are listed, followed by `and N more`. Under `--diff`, a pass-through module is reported when the file is new or changed, so any edit to an old pass-through module reports it; an untouched one stays quiet.
 
 ### Public interface of a unit
 
@@ -295,6 +344,32 @@ Which names are public is decided by the unit's interface file: `__init__.py` fo
 `[layers.public]` lists deliberate exceptions: inner modules that other units may import directly. Entries are matched exactly (listing a sub-package does not open the modules inside it), and an entry for a unit or module that does not exist is ignored, like unknown units in `[layers.allow]`. A `[layers.module_map]` prefix is checked only when the mapped module lives in the repository. Attribute access after `import pkg.unit` (such as `pkg.unit.inner_module.run()`) is not checked. Under `--diff`, removing a name from `__all__` does not report existing importers on lines the diff does not touch; `--all` does.
 
 `repo-lint --map` shows the number of public names next to each unit that defines a readable `__all__`, for example `core_logic (3 public names)`, with or without `public_only`; see [Structure map](#structure-map---map).
+
+### Imports inside a unit
+
+`RL005` also looks one level down, at imports between the direct children of one folder.
+
+**Loops between files in one folder (file loops).** When the modules and sub-packages that sit directly in one folder import each other in a circle (`alpha.py` imports `beta.py`, which imports `alpha.py`), `RL005` reports one finding per group of members that import each other: two loops that share a module are one group and one finding. It works at any depth inside the package, for workspace packages too, and without `[layers]`.
+
+- The level is `advice`, so the exit code does not change. `[lint.levels] RL005 = "error"` makes it fail the run (that key sets every `RL005` finding). A repository that already sets `RL005 = "error"` explicitly and has a file loop therefore starts failing after upgrading; fix the loop, remove the key, or set `detect_cycles = false`. `[layers].detect_cycles = false` turns it off together with the loops between units.
+- A sub-package counts as one member of its folder: `alpha.py` importing `sub_part/inner.py`, which imports `alpha.py`, is the loop `alpha -> sub_part/ -> alpha`.
+- Only imports that run when the module is loaded count. Imports inside a function and under `if TYPE_CHECKING:` are left out, because that is the usual way to break a real loop on purpose, and so are imports under `if __name__ == "__main__":`, which never run on import. (The loop check between units still counts every import statement.)
+- A package's `__init__.py` is a member named `__init__`. If it imports a module of the package and that module imports a name back from the package (`from pkg.sub import name`), that is a loop; the fix is to import from the module that defines the name, or, when `__init__.py` defines the name itself, to move it into its own module that both import. Importing a sibling module (`from pkg.sub import other_module`) points at that module, not at `__init__`.
+- In the package's top folder, where the children are the units, loops between units are reported by the unit check as errors, as before, and not a second time; only loops through the package's own `__init__.py` are reported here. Such a group through `__init__.py` may name units that are also in a loop between units.
+- The finding sits on the lowest import line of the group's alphabetically first member (for a sub-package, in its first file by path) and lists the members and the imports between them with their `path:line` (the first import for each pair; at most 6 are printed, then `and N more`). Under `--diff` it is reported when any of those import lines changed, at the changed line; the same now holds for loops between units.
+- An import that the inner order (below) already reports as an error is not counted for a file loop, so one import is not reported twice.
+
+**Order inside a unit.** A unit can declare the order of its direct children with `[layers.inside."<unit>".order]`. It reads like `[layers.order]`: a member (a module, named without `.py`, or a sub-package) imports only members with a lower number. A finding is an `error` and names the importing `path:line`, both members with their numbers, and the fix. Member names are given without `.py` and one level deep; a key with `.` or `/` in it exits `2`.
+
+- Only the unit's direct children can be ordered. Folders further down cannot declare an order; loops are still reported there. An import of a deeper path (`pkg.unit.sub_part.inner.thing`) counts as an import of `sub_part`.
+- Every import statement counts, also inside functions and under `if TYPE_CHECKING:`, as for `[layers.order]`. `[layers].allow_same_layer` applies to inner orders too; there is no separate key.
+- A member that is not listed is unconstrained, unless `require_all_units = true` is set on `[layers.inside."<unit>"]`: then every module and sub-package of the unit must be listed. The unit's own `__init__.py` is never a member.
+- A unit name that does not exist, or a listed member that does not exist, is ignored, like unknown units in `[layers.order]`. Wrong types exit `2`.
+- For workspace packages the unit is the directory name under `packages/`, and its members are the children of the package folder inside `packages/<unit>/src/`.
+- An import that goes through the unit's own `__init__.py` re-export (`from pkg.unit import name` inside the unit) is not seen by the inner order: it points at `__init__.py`, not at the member that defines the name. A file loop through `__init__.py` is still reported.
+- It is independent of `public_only`, which is about imports across units.
+
+`repo-lint --map` prints each inner order under its unit in the import chain; `--map --short` leaves inner orders out. See [Structure map](#structure-map---map).
 
 ### Linting dot-folders
 
@@ -364,7 +439,7 @@ repo-lint init
 |---|---|
 | No `structure.toml` between the working directory and the git root | Silent, exit `0` |
 | No uncommitted changes, or none with new findings | Silent, exit `0` |
-| New `RL001`–`RL007`, Ruff, or `ty` findings on changed files/lines | Findings returned to the agent |
+| New `RL001`–`RL008`, Ruff, or `ty` findings on changed files/lines | Findings returned to the agent |
 | New findings are advice only | Silent, exit `0`. With `--include-advice`: advice returned to the agent, marked as optional |
 | Agent is already continuing because of a stop hook, or the turn was cancelled or errored | Silent, exit `0` (no loops) |
 | Malformed stdin, invalid `structure.toml`, missing Ruff/`ty`, or any internal error | Silent, exit `0` (fails open) |
