@@ -1,14 +1,12 @@
 from __future__ import annotations
 
 import ast
-import os
 from collections.abc import Iterator
 from pathlib import Path
 
 from repo_lint.data_models import Diagnostic, StructureSpec
-from repo_lint.repo_config import is_excluded, is_skipped_dir_name, normalize_rel_path
+from repo_lint.repo_config import iter_source_python_files
 
-DEFAULT_SOURCE_PATHS: tuple[str, ...] = ("src", "packages/*/src")
 MUTATING_METHODS: frozenset[str] = frozenset({
     "insert",
     "append",
@@ -19,76 +17,6 @@ MUTATING_METHODS: frozenset[str] = frozenset({
     "reverse",
     "sort",
 })
-
-
-def _resolve_source_roots(root: Path, spec: StructureSpec) -> list[Path]:
-    patterns = spec.source_paths if spec.source_paths is not None else DEFAULT_SOURCE_PATHS
-    resolved_dirs: list[Path] = []
-    seen_keys: set[str] = set()
-
-    for raw_pat in patterns:
-        stripped = raw_pat.strip()
-        if stripped in {".", "./"}:
-            key = ""
-            if key not in seen_keys and root.is_dir():
-                seen_keys.add(key)
-                resolved_dirs.append(root)
-            continue
-
-        pat = normalize_rel_path(stripped)
-        if not pat:
-            continue
-
-        if any(ch in pat for ch in "*?["):
-            for candidate in sorted(root.glob(pat)):
-                if not candidate.is_dir():
-                    continue
-                rel = normalize_rel_path(candidate, root=root)
-                if is_excluded(rel, spec) or rel in seen_keys:
-                    continue
-                seen_keys.add(rel)
-                resolved_dirs.append(candidate)
-        else:
-            candidate = root / pat
-            if not candidate.is_dir():
-                continue
-            if is_excluded(pat, spec) or pat in seen_keys:
-                continue
-            seen_keys.add(pat)
-            resolved_dirs.append(candidate)
-
-    return resolved_dirs
-
-
-def _iter_source_python_files(root: Path, spec: StructureSpec) -> list[tuple[Path, str]]:
-    python_files: list[tuple[Path, str]] = []
-    seen_files: set[str] = set()
-
-    for source_root in _resolve_source_roots(root, spec):
-        for dirpath, dirnames, filenames in os.walk(source_root, topdown=True):
-            current_dir = Path(dirpath)
-            rel_dir = normalize_rel_path(current_dir, root=root)
-
-            kept_dirs: list[str] = []
-            for dirname in sorted(dirnames):
-                if is_skipped_dir_name(dirname, spec):
-                    continue
-                child_rel = dirname if not rel_dir else f"{rel_dir}/{dirname}"
-                if is_excluded(child_rel, spec):
-                    continue
-                kept_dirs.append(dirname)
-            dirnames[:] = kept_dirs
-
-            for filename in sorted(filenames):
-                if filename.startswith(".") or not filename.endswith(".py"):
-                    continue
-                file_rel = filename if not rel_dir else f"{rel_dir}/{filename}"
-                if is_excluded(file_rel, spec) or file_rel in seen_files:
-                    continue
-                seen_files.add(file_rel)
-                python_files.append((current_dir / filename, file_rel))
-
-    return python_files
 
 
 def _collect_sys_aliases(tree: ast.AST) -> tuple[set[str], set[str]]:
@@ -149,7 +77,7 @@ def check_rl006(root: Path, spec: StructureSpec | None) -> list[Diagnostic]:
     effective_spec = spec if spec is not None else StructureSpec()
     diagnostics: list[Diagnostic] = []
 
-    for file_path, rel_path in _iter_source_python_files(root, effective_spec):
+    for file_path, rel_path in iter_source_python_files(root, effective_spec):
         try:
             source = file_path.read_text(encoding="utf-8")
             tree = ast.parse(source, filename=rel_path)

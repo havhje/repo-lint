@@ -138,6 +138,7 @@ class StructureSpec:
     min_words_dir: int = 1
     word_count_exempt: frozenset[str] = frozenset()
     layers: LayerSpec | None = None
+    pass_through_allow: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

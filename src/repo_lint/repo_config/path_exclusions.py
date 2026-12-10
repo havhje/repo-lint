@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import fnmatch
+import os
 import subprocess
 from dataclasses import replace
 from pathlib import Path
@@ -18,6 +19,8 @@ SKIP_DIRS: frozenset[str] = frozenset({
     "dist",
     "build",
 })
+
+DEFAULT_SOURCE_PATHS: tuple[str, ...] = ("src", "packages/*/src")
 
 
 def is_dot_dir_included(name: str, spec: StructureSpec | None) -> bool:
@@ -173,3 +176,75 @@ def is_excluded(
                 return True
 
     return False
+
+
+def resolve_source_roots(root: Path, spec: StructureSpec) -> list[Path]:
+    """Existing, non-excluded directories named by `[lint].source_paths` (globs allowed)."""
+    patterns = spec.source_paths if spec.source_paths is not None else DEFAULT_SOURCE_PATHS
+    resolved_dirs: list[Path] = []
+    seen_keys: set[str] = set()
+
+    for raw_pat in patterns:
+        stripped = raw_pat.strip()
+        if stripped in {".", "./"}:
+            key = ""
+            if key not in seen_keys and root.is_dir():
+                seen_keys.add(key)
+                resolved_dirs.append(root)
+            continue
+
+        pat = normalize_rel_path(stripped)
+        if not pat:
+            continue
+
+        if any(ch in pat for ch in "*?["):
+            for candidate in sorted(root.glob(pat)):
+                if not candidate.is_dir():
+                    continue
+                rel = normalize_rel_path(candidate, root=root)
+                if is_excluded(rel, spec) or rel in seen_keys:
+                    continue
+                seen_keys.add(rel)
+                resolved_dirs.append(candidate)
+        else:
+            candidate = root / pat
+            if not candidate.is_dir():
+                continue
+            if is_excluded(pat, spec) or pat in seen_keys:
+                continue
+            seen_keys.add(pat)
+            resolved_dirs.append(candidate)
+
+    return resolved_dirs
+
+
+def iter_source_python_files(root: Path, spec: StructureSpec) -> list[tuple[Path, str]]:
+    """Python files under the source roots as `(path, repository-relative path)`, sorted."""
+    python_files: list[tuple[Path, str]] = []
+    seen_files: set[str] = set()
+
+    for source_root in resolve_source_roots(root, spec):
+        for dirpath, dirnames, filenames in os.walk(source_root, topdown=True):
+            current_dir = Path(dirpath)
+            rel_dir = normalize_rel_path(current_dir, root=root)
+
+            kept_dirs: list[str] = []
+            for dirname in sorted(dirnames):
+                if is_skipped_dir_name(dirname, spec):
+                    continue
+                child_rel = dirname if not rel_dir else f"{rel_dir}/{dirname}"
+                if is_excluded(child_rel, spec):
+                    continue
+                kept_dirs.append(dirname)
+            dirnames[:] = kept_dirs
+
+            for filename in sorted(filenames):
+                if filename.startswith(".") or not filename.endswith(".py"):
+                    continue
+                file_rel = filename if not rel_dir else f"{rel_dir}/{filename}"
+                if is_excluded(file_rel, spec) or file_rel in seen_files:
+                    continue
+                seen_files.add(file_rel)
+                python_files.append((current_dir / filename, file_rel))
+
+    return python_files
