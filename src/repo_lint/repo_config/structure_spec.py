@@ -173,6 +173,11 @@ def _parse_dirs(dirs_table: dict[str, Any]) -> dict[str, DirSpec]:
             if "max_files" in raw_entry
             else None
         )
+        min_files = (
+            _expect_pos_int(raw_entry["min_files"], f"{ctx}.min_files")
+            if "min_files" in raw_entry
+            else None
+        )
 
         file_pattern: str | None = None
         if "file_pattern" in raw_entry:
@@ -201,10 +206,36 @@ def _parse_dirs(dirs_table: dict[str, Any]) -> dict[str, DirSpec]:
             allow_files=allow_files,
             allowed_subdirs=allowed_subdirs,
             max_files=max_files,
+            min_files=min_files,
             file_pattern=file_pattern,
             subdir_pattern=subdir_pattern,
         )
     return dirs
+
+
+def _check_min_not_above_max(dirs: dict[str, DirSpec], default_min: int, default_max: int) -> None:
+    if default_min > default_max:
+        raise ConfigError(
+            f"[defaults] in structure.toml cannot be satisfied: min_files_per_code_dir = "
+            f"{default_min} is greater than max_files_per_code_dir = {default_max}. "
+            "Lower min_files_per_code_dir or raise max_files_per_code_dir in [defaults]."
+        )
+    for path, dspec in dirs.items():
+        low = dspec.min_files if dspec.min_files is not None else default_min
+        high = dspec.max_files if dspec.max_files is not None else default_max
+        if low <= high:
+            continue
+        low_name = (
+            "min_files" if dspec.min_files is not None else "[defaults].min_files_per_code_dir"
+        )
+        high_name = (
+            "max_files" if dspec.max_files is not None else "[defaults].max_files_per_code_dir"
+        )
+        raise ConfigError(
+            f'[dirs."{path}"] in structure.toml cannot be satisfied: {low_name} = {low} '
+            f"is greater than {high_name} = {high}. "
+            f'Set a lower min_files or a higher max_files in [dirs."{path}"].'
+        )
 
 
 def _parse_layers(layers_table: dict[str, Any]) -> LayerSpec:
@@ -325,6 +356,13 @@ def load_structure_spec(root: Path) -> StructureSpec | None:
         if "max_files_per_code_dir" in defaults_table
         else 10
     )
+    min_files_per_code_dir = (
+        _expect_pos_int(
+            defaults_table["min_files_per_code_dir"], "[defaults].min_files_per_code_dir"
+        )
+        if "min_files_per_code_dir" in defaults_table
+        else 1
+    )
     require_purpose = (
         _expect_bool(defaults_table["require_purpose"], "[defaults].require_purpose")
         if "require_purpose" in defaults_table
@@ -344,6 +382,7 @@ def load_structure_spec(root: Path) -> StructureSpec | None:
         code_extensions = (".py", ".lua", ".ts", ".js", ".typ", ".sh")
 
     dirs = _parse_dirs(_expect_table(raw, "dirs", "dirs"))
+    _check_min_not_above_max(dirs, min_files_per_code_dir, max_files_per_code_dir)
 
     layout_table = _expect_table(raw, "layout", "layout")
     allow_root_files = (
@@ -478,6 +517,7 @@ def load_structure_spec(root: Path) -> StructureSpec | None:
         root_purpose_depths=root_purpose_depths,
         facets=facets,
         max_files_per_code_dir=max_files_per_code_dir,
+        min_files_per_code_dir=min_files_per_code_dir,
         require_purpose=require_purpose,
         code_extensions=code_extensions,
         dirs=dirs,

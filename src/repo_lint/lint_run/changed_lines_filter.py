@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 
 from repo_lint.data_models import (
@@ -12,6 +12,7 @@ from repo_lint.data_models import (
     ToolExecutionError,
 )
 from repo_lint.lint_rules import LINE_SCOPED_RULES
+from repo_lint.lint_rules.directory_purpose_rule import FLATNESS_EXEMPT_SEGMENTS
 from repo_lint.repo_config.path_exclusions import is_excluded, normalize_rel_path
 
 _HUNK_HEADER_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
@@ -149,11 +150,16 @@ def compute_diff_scope(root: Path, ref: str) -> DiffScope:
     )
 
 
-def _has_new_direct_code_file(dir_path: str, scope: DiffScope, spec: StructureSpec) -> bool:
+def _code_files_under(
+    dir_path: str, candidates: Iterable[str], spec: StructureSpec
+) -> tuple[int, int]:
+    """Count counted code files among `candidates`: directly in `dir_path`, and deeper."""
     norm_dir = normalize_rel_path(dir_path)
     code_extensions_lower = {ext.lower() for ext in spec.code_extensions}
+    direct = 0
+    nested = 0
 
-    for candidate in scope.new_files:
+    for candidate in candidates:
         norm_file = normalize_rel_path(candidate)
         if not norm_file or is_excluded(norm_file, spec):
             continue
@@ -162,9 +168,21 @@ def _has_new_direct_code_file(dir_path: str, scope: DiffScope, spec: StructureSp
             continue
         if file_obj.suffix.lower() not in code_extensions_lower:
             continue
-        if normalize_rel_path(file_obj.parent) == norm_dir:
-            return True
-    return False
+        parent = normalize_rel_path(file_obj.parent)
+        if parent == norm_dir:
+            direct += 1
+        elif parent.startswith(f"{norm_dir}/"):
+            below = parent[len(norm_dir) + 1 :].split("/")
+            if not any(seg in FLATNESS_EXEMPT_SEGMENTS for seg in below):
+                nested += 1
+    return direct, nested
+
+
+def _floor_standing_changed(dir_path: str, scope: DiffScope, spec: StructureSpec) -> bool:
+    """True when the change altered what the minimum-files check sees for `dir_path`."""
+    added_direct, added_nested = _code_files_under(dir_path, scope.new_files, spec)
+    deleted_direct, deleted_nested = _code_files_under(dir_path, scope.deleted_files, spec)
+    return added_direct != deleted_direct or added_nested > 0 or deleted_nested > 0
 
 
 def filter_diagnostics_for_diff(
@@ -190,7 +208,12 @@ def filter_diagnostics_for_diff(
             continue
 
         if diag.rule == "RL001" and diag.message.startswith("Flatness cap exceeded:"):
-            if _has_new_direct_code_file(norm_path, scope, effective_spec):
+            if _code_files_under(norm_path, scope.new_files, effective_spec)[0] > 0:
+                kept.append(diag)
+            continue
+
+        if diag.rule == "RL001" and diag.message.startswith("Too few code files:"):
+            if _floor_standing_changed(norm_path, scope, effective_spec):
                 kept.append(diag)
             continue
 

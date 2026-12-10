@@ -97,6 +97,8 @@ def _format_tree(spec: StructureSpec) -> list[str]:
             tokens.append("[router]")
         if dspec is not None and dspec.max_files is not None:
             tokens.append(f"[max_files={dspec.max_files}]")
+        if dspec is not None and dspec.min_files is not None:
+            tokens.append(f"[min_files={dspec.min_files}]")
 
         purpose = _node_purpose(node_path, spec)
         if purpose:
@@ -152,10 +154,15 @@ def format_structure_map(
         separator = [""] if tree_lines and unit_lines else []
         return "\n".join([*tree_lines, *separator, *unit_lines])
 
+    minimum = (
+        f"min_files_per_code_dir={spec.min_files_per_code_dir} "
+        if spec.min_files_per_code_dir > 1
+        else ""
+    )
     lines: list[str] = [
         "Repository structure map (structure.toml)",
         (
-            f"Defaults: max_files_per_code_dir={spec.max_files_per_code_dir} "
+            f"Defaults: max_files_per_code_dir={spec.max_files_per_code_dir} {minimum}"
             "(code files per implementation dir, excluding __init__.py and tests/docs/data/assets)"
         ),
     ]

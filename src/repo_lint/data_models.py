@@ -66,6 +66,7 @@ class DirSpec:
     allow_files: bool = True
     allowed_subdirs: tuple[str, ...] | None = None
     max_files: int | None = None
+    min_files: int | None = None
     file_pattern: str | None = None
     subdir_pattern: str | None = None
 
@@ -93,6 +94,7 @@ class StructureSpec:
     root_purpose_depths: dict[str, int] = field(default_factory=dict)
     facets: dict[str, tuple[str, ...]] = field(default_factory=dict)
     max_files_per_code_dir: int = 10
+    min_files_per_code_dir: int = 1
     require_purpose: bool = True
     code_extensions: tuple[str, ...] = (".py", ".lua", ".ts", ".js", ".typ", ".sh")
     dirs: dict[str, DirSpec] = field(default_factory=dict)

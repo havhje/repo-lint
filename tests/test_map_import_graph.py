@@ -453,3 +453,33 @@ def test_short_without_map_is_a_usage_error(
     assert exit_code == 2
     assert captured.out == ""
     assert captured.err == "Error: --short requires --map.\n"
+
+
+def test_map_short_tree_keeps_directory_tokens(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write(
+        tmp_path / "structure.toml",
+        """
+[roots]
+allowed = ["src"]
+
+[defaults]
+min_files_per_code_dir = 2
+
+[dirs."src/app/lone_part"]
+purpose = "One module."
+min_files = 1
+max_files = 5
+""".lstrip(),
+    )
+
+    short = _run_map(capsys, "--short", "--root", str(tmp_path))
+    full = _run_map(capsys, "--root", str(tmp_path))
+
+    token_line = "    lone_part/ [max_files=5] [min_files=1] \u2014 One module."
+    assert short.splitlines() == ["src/", "  app/", token_line]
+    assert token_line in full.splitlines()
+    assert full.splitlines()[1].startswith(
+        "Defaults: max_files_per_code_dir=10 min_files_per_code_dir=2 (code files"
+    )
