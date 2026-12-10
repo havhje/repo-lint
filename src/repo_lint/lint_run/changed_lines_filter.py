@@ -231,7 +231,10 @@ def filter_diagnostics_for_diff(
 
         if diag.rule == "RL003":
             sibling_agents = normalize_rel_path(Path(norm_path).parent / "AGENTS.md")
-            if sibling_agents in scope.deleted_files:
+            # A reference finding lists the missing target in `also_at`: deleting it counts.
+            if sibling_agents in scope.deleted_files or any(
+                path in scope.deleted_files for path, _line in diag.also_at
+            ):
                 kept.append(diag)
                 continue
 

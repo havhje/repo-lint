@@ -38,9 +38,11 @@ class Diagnostic:
     `[lint.levels]` in `structure.toml` can override it per rule ID.
 
     `also_at` lists further `(path, line)` places that are part of the same finding,
-    such as the other imports of an import loop. Under `--diff` a line-scoped finding
-    is kept when any of its places changed. It is not part of `to_dict()` and does not
-    take part in comparing two findings.
+    such as the other imports of an import loop or the other lines of a commented-out
+    block. Under `--diff` a line-scoped finding is kept when any of its places changed;
+    an `RL003` reference finding lists the missing target's possible paths and is kept
+    when one of them was deleted. It is not part of `to_dict()` and does not take part
+    in comparing two findings.
     """
 
     rule: str

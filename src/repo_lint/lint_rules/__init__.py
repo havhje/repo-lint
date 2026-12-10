@@ -4,7 +4,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from repo_lint.data_models import Diagnostic, StructureSpec
-from repo_lint.lint_rules.agent_docs_symlink_rule import check_rl003
+from repo_lint.lint_rules.agent_docs_rule import check_rl003
 from repo_lint.lint_rules.comment_noise_rule import check_rl004
 from repo_lint.lint_rules.directory_purpose_rule import FLATNESS_EXEMPT_SEGMENTS, check_rl001
 from repo_lint.lint_rules.import_layers_rule import build_unit_import_graph, check_rl005
@@ -29,7 +29,7 @@ ALL_RULES: tuple[str, ...] = (
 RULE_TITLES: dict[str, str] = {
     "RL001": "Declarative structure specification, router boundaries, and anti-flatness cap",
     "RL002": "Root and package layout hygiene",
-    "RL003": "AGENTS.md and CLAUDE.md parity",
+    "RL003": "AGENTS.md and CLAUDE.md parity and file references",
     "RL004": "Python comment hygiene",
     "RL005": "Declarative layer boundaries",
     "RL006": "No runtime sys.path mutation",
