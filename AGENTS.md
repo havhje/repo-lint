@@ -18,7 +18,7 @@
 - Run `repo-lint --map` (once implemented) or inspect `structure.toml` before creating files or folders.
 - Prefer descriptive, self-explanatory `snake_case` module names over cryptic abbreviations.
 - Keep diagnostics actionable: every finding names its rule ID, exact `path:line`, what is wrong, and the exact fix and target file.
-- Verify changes with real commands before declaring done. Never commit or push unless asked (or running under an explicit orchestrator workflow).
+- Verify changes with real commands before declaring done.
 
 ## Agent skills
 
