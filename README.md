@@ -446,6 +446,8 @@ repo-lint init
 
 Install `repo-lint` once so the command is on `PATH` (`uv tool install`; the hook ships in releases after `v0.1.1`), then register it per harness. Pass `--no-ruff` and/or `--no-ty` to skip those checks, and `--include-advice` to hand back advice findings as well as errors (for example `repo-lint-hook claude --include-advice`).
 
+The examples below use the bare command name. If a harness is started from a desktop launcher it may not inherit your shell `PATH`; use the full path instead (`command -v repo-lint-hook` prints it).
+
 | Harness | Command | Where | Response when findings exist |
 |---|---|---|---|
 | Claude Code | `repo-lint-hook claude` | `Stop` hook in `~/.claude/settings.json` | `{"decision": "block", "reason": ...}` |
@@ -468,6 +470,8 @@ Claude Code and Codex share one shape:
   }
 }
 ```
+
+Codex skips a new or changed hook until you trust it: after editing `~/.codex/hooks.json`, start `codex`, open `/hooks`, and trust the `repo-lint-hook codex` entry. Any later edit to the entry needs the same step again. Until then the hook does not run, and Codex gives no warning.
 
 Antigravity (`hooks.json`):
 
