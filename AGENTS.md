@@ -10,7 +10,7 @@
 | Every new directory has a 1-line `purpose` in `structure.toml`; keep code dirs `<= 10` files | `repo-lint --all` (`RL001`) |
 | No loose `.py`/`.db` files at repo root; no junk-drawer module/dir names (`utils`, `helpers`, `common`, `misc`, `v2`) | `repo-lint --all` (`RL002`, `RL007`) |
 | `CLAUDE.md` stays a symlink to `AGENTS.md` | `repo-lint --all` (`RL003`) |
-| Package units form a one-way chain: every top-level module or subpackage in `src/repo_lint/` has a place in `[layers.order]` and imports only lower units | `repo-lint --all` (`RL005`) |
+| Package units form a one-way chain: every top-level module or subpackage in `src/repo_lint/` has a place in `[layers.order]` and imports only lower units, through the unit's top level (`from repo_lint.<unit> import name`, names listed in the unit's `__all__`) | `repo-lint --all` (`RL005`) |
 | No decorative `# ----` banners, bare `# noqa`, or untracked `# HACK`/`# FIXME`/`# TEMPORARY` | `repo-lint --all` (`RL004`) |
 | Clean formatting, linting, static types, and behavior-focused tests | `uv run ruff check`, `uv run ty check`, `uv run pytest` |
 

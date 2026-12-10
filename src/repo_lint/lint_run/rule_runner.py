@@ -20,8 +20,7 @@ from repo_lint.lint_run.changed_lines_filter import (
     filter_diagnostics_for_diff,
 )
 from repo_lint.lint_run.tool_diff_checks import run_ruff_diff, run_ty_diff
-from repo_lint.repo_config.path_exclusions import attach_gitignore_exclusions
-from repo_lint.repo_config.structure_spec import load_structure_spec
+from repo_lint.repo_config import attach_gitignore_exclusions, load_structure_spec
 
 
 def parse_rules_arg(raw: str | None) -> list[str]:

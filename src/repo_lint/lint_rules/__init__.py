@@ -46,3 +46,10 @@ RULE_CHECKS: dict[str, RuleCheck] = {
     "RL006": check_rl006,
     "RL007": check_rl007,
 }
+
+__all__ = [
+    "ALL_RULES",
+    "LINE_SCOPED_RULES",
+    "RULE_CHECKS",
+    "RULE_TITLES",
+]

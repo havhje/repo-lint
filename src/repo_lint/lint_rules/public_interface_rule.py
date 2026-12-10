@@ -7,8 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from repo_lint.data_models import Diagnostic, LayerSpec
-from repo_lint.repo_config.path_exclusions import normalize_rel_path
-from repo_lint.repo_config.unit_exports import UnitExports, read_unit_exports
+from repo_lint.repo_config import UnitExports, normalize_rel_path, read_unit_exports
 
 
 @dataclass(frozen=True)

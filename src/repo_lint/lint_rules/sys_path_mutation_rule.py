@@ -6,11 +6,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from repo_lint.data_models import Diagnostic, StructureSpec
-from repo_lint.repo_config.path_exclusions import (
-    is_excluded,
-    is_skipped_dir_name,
-    normalize_rel_path,
-)
+from repo_lint.repo_config import is_excluded, is_skipped_dir_name, normalize_rel_path
 
 DEFAULT_SOURCE_PATHS: tuple[str, ...] = ("src", "packages/*/src")
 MUTATING_METHODS: frozenset[str] = frozenset({

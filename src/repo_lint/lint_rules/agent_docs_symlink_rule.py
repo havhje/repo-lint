@@ -4,11 +4,7 @@ import os
 from pathlib import Path
 
 from repo_lint.data_models import Diagnostic, StructureSpec
-from repo_lint.repo_config.path_exclusions import (
-    is_excluded,
-    is_skipped_dir_name,
-    normalize_rel_path,
-)
+from repo_lint.repo_config import is_excluded, is_skipped_dir_name, normalize_rel_path
 
 
 def _check_claude_entry(

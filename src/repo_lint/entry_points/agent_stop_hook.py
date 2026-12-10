@@ -17,14 +17,15 @@ from repo_lint.data_models import (
     ToolExecutionError,
 )
 from repo_lint.lint_rules import ALL_RULES
-from repo_lint.lint_run.changed_lines_filter import (
+from repo_lint.lint_run import (
     compute_diff_scope,
     filter_diagnostics_for_diff,
+    format_human,
+    run_ruff_diff,
+    run_rules,
+    run_ty_diff,
 )
-from repo_lint.lint_run.rule_runner import format_human, run_rules
-from repo_lint.lint_run.tool_diff_checks import run_ruff_diff, run_ty_diff
-from repo_lint.repo_config.path_exclusions import normalize_rel_path
-from repo_lint.repo_config.structure_spec import load_structure_spec
+from repo_lint.repo_config import load_structure_spec, normalize_rel_path
 
 MAX_REASON_CHARS = 6000
 JSON_HARNESSES: frozenset[str] = frozenset({"claude", "codex", "agy"})
