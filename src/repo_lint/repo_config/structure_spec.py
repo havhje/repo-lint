@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from repo_lint.data_models import (
+    DEFAULT_NAMING_PATHS,
     LEVEL_ADVICE,
     LEVEL_ERROR,
     VALID_LEVELS,
@@ -159,6 +160,36 @@ def _parse_pass_through_allow(raw: dict[str, Any]) -> tuple[str, ...]:
     return tuple(allowed)
 
 
+def _parse_naming_case(value: Any, context: str) -> str:
+    case = _expect_str(value, context)
+    if case not in VALID_NAMING_CASES:
+        raise ConfigError(
+            f"Invalid {context} '{case}' in structure.toml. "
+            f"Expected one of: {', '.join(sorted(VALID_NAMING_CASES))}."
+        )
+    return case
+
+
+def _parse_naming_paths(value: Any) -> tuple[str, ...]:
+    """Parse `[naming].paths`: folders RL007 judges code names in (globs allowed)."""
+    context = "[naming].paths"
+    paths: list[str] = []
+    for idx, item in enumerate(_expect_str_list(value, context)):
+        cleaned = normalize_rel_path(item.strip())
+        if not cleaned:
+            raise ConfigError(
+                f"{context}[{idx}] = '{item}' in structure.toml must name a folder relative to "
+                "the repository root; use \"*\" for every top-level folder."
+            )
+        if item.strip().startswith("/") or ".." in cleaned.split("/"):
+            raise ConfigError(
+                f"{context}[{idx}] = '{item}' in structure.toml must be a path inside the "
+                "repository, relative to its root, without '..'."
+            )
+        paths.append(cleaned)
+    return tuple(paths)
+
+
 def _parse_dirs(dirs_table: dict[str, Any]) -> dict[str, DirSpec]:
     dirs: dict[str, DirSpec] = {}
     for raw_key, raw_entry in dirs_table.items():
@@ -220,6 +251,25 @@ def _parse_dirs(dirs_table: dict[str, Any]) -> dict[str, DirSpec]:
                     f"Invalid regex in {ctx}.subdir_pattern ('{subdir_pattern}'): {exc}"
                 ) from exc
 
+        code_case: str | None = None
+        if "code_case" in raw_entry:
+            code_case = _parse_naming_case(raw_entry["code_case"], f"{ctx}.code_case")
+
+        naming = (
+            _expect_bool(raw_entry["naming"], f"{ctx}.naming") if "naming" in raw_entry else None
+        )
+        if naming is False:
+            contradicting = [
+                key for key in ("code_case", "file_pattern", "subdir_pattern") if key in raw_entry
+            ]
+            if contradicting:
+                raise ConfigError(
+                    f"{ctx} in structure.toml sets naming = false together with "
+                    f"{', '.join(contradicting)}, which would never apply: naming = false turns "
+                    "off every naming check for the names inside the folder. Remove "
+                    f"{', '.join(contradicting)} or naming = false."
+                )
+
         dirs[norm_path] = DirSpec(
             path=norm_path,
             purpose=purpose,
@@ -230,6 +280,8 @@ def _parse_dirs(dirs_table: dict[str, Any]) -> dict[str, DirSpec]:
             min_files=min_files,
             file_pattern=file_pattern,
             subdir_pattern=subdir_pattern,
+            code_case=code_case,
+            naming=naming,
         )
     return dirs
 
@@ -516,24 +568,20 @@ def load_structure_spec(root: Path) -> StructureSpec | None:
 
     naming_table = _expect_table(raw, "naming", "naming")
     code_case = (
-        _expect_str(naming_table["code_case"], "[naming].code_case")
+        _parse_naming_case(naming_table["code_case"], "[naming].code_case")
         if "code_case" in naming_table
         else "snake_case"
     )
-    if code_case not in VALID_NAMING_CASES:
-        raise ConfigError(
-            f"Invalid [naming].code_case '{code_case}' in structure.toml. "
-            f"Expected one of: {', '.join(sorted(VALID_NAMING_CASES))}."
-        )
-
-    docs_case: str | None = None
-    if "docs_case" in naming_table:
-        docs_case = _expect_str(naming_table["docs_case"], "[naming].docs_case")
-        if docs_case not in VALID_NAMING_CASES:
-            raise ConfigError(
-                f"Invalid [naming].docs_case '{docs_case}' in structure.toml. "
-                f"Expected one of: {', '.join(sorted(VALID_NAMING_CASES))}."
-            )
+    docs_case = (
+        _parse_naming_case(naming_table["docs_case"], "[naming].docs_case")
+        if "docs_case" in naming_table
+        else None
+    )
+    naming_paths = (
+        _parse_naming_paths(naming_table["paths"])
+        if "paths" in naming_table
+        else DEFAULT_NAMING_PATHS
+    )
 
     ban_generic_names = (
         _expect_bool(naming_table["ban_generic_names"], "[naming].ban_generic_names")
@@ -607,6 +655,7 @@ def load_structure_spec(root: Path) -> StructureSpec | None:
         show_advice=show_advice,
         code_case=code_case,
         docs_case=docs_case,
+        naming_paths=naming_paths,
         ban_generic_names=ban_generic_names,
         banned_names=banned_names,
         allow_names=allow_names,

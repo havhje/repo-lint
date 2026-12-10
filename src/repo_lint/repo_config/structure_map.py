@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from repo_lint.data_models import StructureSpec, UnitImportGraph
+from repo_lint.data_models import DEFAULT_NAMING_PATHS, StructureSpec, UnitImportGraph
 from repo_lint.repo_config.structure_spec import is_declared_router
 
 VALID_NAMING_CASES: frozenset[str] = frozenset({"snake_case", "kebab-case", "none", "any"})
@@ -145,6 +145,10 @@ def _format_tree(spec: StructureSpec) -> list[str]:
             tokens.append(f"[max_files={dspec.max_files}]")
         if dspec is not None and dspec.min_files is not None:
             tokens.append(f"[min_files={dspec.min_files}]")
+        if dspec is not None and dspec.naming is not None:
+            tokens.append(f"[naming={'true' if dspec.naming else 'false'}]")
+        if dspec is not None and dspec.code_case is not None:
+            tokens.append(f"[code_case={dspec.code_case}]")
 
         purpose = _node_purpose(node_path, spec)
         if purpose:
@@ -217,6 +221,9 @@ def format_structure_map(
     if spec.include_dot_dirs:
         lines.append(f"Included dot-folders: {', '.join(spec.include_dot_dirs)}")
 
+    if spec.naming_paths != DEFAULT_NAMING_PATHS:
+        lines.append(f"Naming paths (RL007): {', '.join(spec.naming_paths) or '(none)'}")
+
     if spec.facets:
         lines.append("Facets:")
         for facet_name, values in spec.facets.items():
@@ -232,16 +239,25 @@ def format_structure_map(
     return "\n".join(lines)
 
 
+def _directory_entry(node_path: str, spec: StructureSpec) -> dict[str, object]:
+    dspec = spec.dirs.get(node_path)
+    entry: dict[str, object] = {
+        "path": node_path,
+        "purpose": _node_purpose(node_path, spec),
+        "router": is_declared_router(dspec),
+    }
+    if dspec is not None and dspec.naming is not None:
+        entry["naming"] = dspec.naming
+    if dspec is not None and dspec.code_case is not None:
+        entry["code_case"] = dspec.code_case
+    return entry
+
+
 def structure_map_to_dict(spec: StructureSpec, graph: UnitImportGraph) -> dict[str, object]:
     """Return the structure map and unit import graph as JSON-ready data."""
     return {
         "directories": [
-            {
-                "path": node_path,
-                "purpose": _node_purpose(node_path, spec),
-                "router": is_declared_router(spec.dirs.get(node_path)),
-            }
-            for node_path, _depth, _children in _tree_nodes(spec)
+            _directory_entry(node_path, spec) for node_path, _depth, _children in _tree_nodes(spec)
         ],
         "import_chain": [_chain_entry(unit, rank, spec) for unit, rank in _chain_units(spec)],
         "graph": {

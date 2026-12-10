@@ -64,7 +64,47 @@ def _too_few_words(
     )
 
 
-def _resolve_code_roots(root: Path, spec: StructureSpec) -> list[tuple[Path, str]]:
+DOCS_TREES: tuple[str, ...] = ("docs", "skills")
+
+
+def _names_inside(rel_dir: str, spec: StructureSpec) -> tuple[bool, str]:
+    """Return `(naming on, code case)` for the names inside folder `rel_dir`.
+
+    The nearest `[dirs."<path>"]` entry at or above the folder that sets `naming` or
+    `code_case` wins; without one, naming is on and `[naming].code_case` applies.
+    """
+    naming_on: bool | None = None
+    code_case: str | None = None
+    parts = rel_dir.split("/") if rel_dir else []
+    for depth in range(len(parts), 0, -1):
+        dspec = spec.dirs.get("/".join(parts[:depth]))
+        if dspec is None:
+            continue
+        if naming_on is None and dspec.naming is not None:
+            naming_on = dspec.naming
+        if code_case is None and dspec.code_case is not None:
+            code_case = dspec.code_case
+        if naming_on is not None and code_case is not None:
+            break
+    return (
+        naming_on if naming_on is not None else True,
+        code_case if code_case is not None else spec.code_case,
+    )
+
+
+def _under_any(rel: str, folders: set[str]) -> bool:
+    parts = rel.split("/")
+    return any("/".join(parts[:depth]) in folders for depth in range(1, len(parts) + 1))
+
+
+def _resolve_dirs(
+    root: Path, spec: StructureSpec, entries: list[str], *, keep_docs_trees: set[str] | None
+) -> list[tuple[Path, str]]:
+    """Existing, non-excluded folders named by `entries` (globs allowed), in order.
+
+    With `keep_docs_trees`, a folder in a top-level documentation tree (`docs/`, `skills/`)
+    is dropped unless it lies inside one of those folders: `docs_case` judges those trees.
+    """
     resolved: list[tuple[Path, str]] = []
     seen: set[str] = set()
 
@@ -79,28 +119,39 @@ def _resolve_code_roots(root: Path, spec: StructureSpec) -> list[tuple[Path, str
             return
         if is_excluded(rel, spec):
             return
+        if (
+            keep_docs_trees is not None
+            and parts[0] in DOCS_TREES
+            and not _under_any(rel, keep_docs_trees)
+        ):
+            return
         seen.add(rel)
         resolved.append((path, rel))
 
-    if spec.source_paths is not None:
-        for raw_entry in spec.source_paths:
-            pat = normalize_rel_path(raw_entry)
-            if not pat:
-                continue
-            if any(ch in pat for ch in "*?["):
-                for match in sorted(root.glob(pat), key=lambda p: p.as_posix()):
-                    _add_dir(match)
-            else:
-                _add_dir(root / pat)
-        return resolved
+    for raw_entry in entries:
+        pat = normalize_rel_path(raw_entry)
+        if not pat:
+            continue
+        if any(ch in pat for ch in "*?["):
+            for match in sorted(root.glob(pat), key=lambda p: p.as_posix()):
+                _add_dir(match)
+        else:
+            _add_dir(root / pat)
+    return resolved
 
-    _add_dir(root / "src")
+
+def _resolve_source_roots(root: Path, spec: StructureSpec) -> list[tuple[Path, str]]:
+    if spec.source_paths is not None:
+        return _resolve_dirs(root, spec, list(spec.source_paths), keep_docs_trees=None)
+
+    resolved = _resolve_dirs(root, spec, ["src"], keep_docs_trees=None)
     packages_dir = root / "packages"
     if packages_dir.is_dir() and not is_excluded("packages", spec):
         try:
             package_entries = sorted(packages_dir.iterdir(), key=lambda p: p.name)
         except OSError:
             package_entries = []
+        package_sources: list[str] = []
         for pkg_dir in package_entries:
             if not pkg_dir.is_dir():
                 continue
@@ -108,12 +159,19 @@ def _resolve_code_roots(root: Path, spec: StructureSpec) -> list[tuple[Path, str
                 continue
             if is_excluded(f"packages/{pkg_dir.name}", spec):
                 continue
-            _add_dir(pkg_dir / "src")
-
+            package_sources.append(f"packages/{pkg_dir.name}/src")
+        resolved.extend(_resolve_dirs(root, spec, package_sources, keep_docs_trees=None))
     return resolved
 
 
 def _check_code_roots(root: Path, spec: StructureSpec) -> list[Diagnostic]:
+    """Judge code names in the naming scope (`[naming].paths`, every top-level folder by default).
+
+    Under a source root every folder and file name is judged, as before. Elsewhere only code
+    names are: files with a `[defaults].code_extensions` suffix, and folders with such a file
+    somewhere below them. Names inside a folder with `naming = false` are not judged and its
+    files do not count as code.
+    """
     diagnostics: list[Diagnostic] = []
     raw_banned = spec.banned_names if spec.banned_names is not None else DEFAULT_BANNED_NAMES
     active_banned: frozenset[str] = (
@@ -122,17 +180,101 @@ def _check_code_roots(root: Path, spec: StructureSpec) -> list[Diagnostic]:
         if spec.ban_generic_names
         else frozenset()
     )
-    code_case_re = CODE_CASE_PATTERNS.get(spec.code_case)
+    code_extensions = frozenset(ext.lower() for ext in spec.code_extensions)
+    source_rels = {rel for _path, rel in _resolve_source_roots(root, spec)}
 
     visited_dirs: set[str] = set()
     checked_files: set[str] = set()
 
-    def _walk(current_dir: Path, rel_dir: str) -> None:
+    def _judge_dir(name: str, child_rel: str, code_case: str) -> None:
+        if name.lower() in active_banned:
+            diagnostics.append(
+                Diagnostic(
+                    rule="RL007",
+                    path=child_rel,
+                    line=1,
+                    message=(
+                        f"Junk-drawer name '{name}' in '{child_rel}' "
+                        "hides directory responsibility."
+                    ),
+                    fix=(
+                        f"Rename '{child_rel}' to a descriptive domain or verb-noun "
+                        "name (or allow it in [naming].allow_names in structure.toml)."
+                    ),
+                )
+            )
+        code_case_re = CODE_CASE_PATTERNS.get(code_case)
+        if code_case_re is not None and code_case_re.fullmatch(name) is None:
+            setting, fix_hint = _case_setting(child_rel, code_case, spec)
+            diagnostics.append(
+                Diagnostic(
+                    rule="RL007",
+                    path=child_rel,
+                    line=1,
+                    message=(
+                        f"Directory name '{name}' in '{child_rel}' does not match {setting}."
+                    ),
+                    fix=f"Rename '{child_rel}' to {code_case} ({fix_hint}).",
+                )
+            )
+        if _count_words(name) < spec.min_words_dir and name.lower() not in spec.word_count_exempt:
+            diagnostics.append(
+                _too_few_words(name, child_rel, "Directory", "min_words_dir", spec.min_words_dir)
+            )
+
+    def _judge_file(entry: Path, child_rel: str, code_case: str) -> None:
+        stem = entry.stem
+        if _is_dunder_stem(stem):
+            return
+        if stem.lower() in active_banned:
+            diagnostics.append(
+                Diagnostic(
+                    rule="RL007",
+                    path=child_rel,
+                    line=1,
+                    message=(
+                        f"Junk-drawer name '{stem}' in '{child_rel}' "
+                        "hides module responsibility."
+                    ),
+                    fix=(
+                        f"Rename '{child_rel}' to a descriptive domain or verb-noun name "
+                        "(or allow it in [naming].allow_names in structure.toml)."
+                    ),
+                )
+            )
+        if entry.suffix.lower() != ".py":
+            return
+        code_case_re = CODE_CASE_PATTERNS.get(code_case)
+        if code_case_re is not None and code_case_re.fullmatch(stem) is None:
+            setting, fix_hint = _case_setting(child_rel, code_case, spec)
+            diagnostics.append(
+                Diagnostic(
+                    rule="RL007",
+                    path=child_rel,
+                    line=1,
+                    message=(
+                        f"File name '{entry.name}' in '{child_rel}' does not match {setting}."
+                    ),
+                    fix=f"Rename '{child_rel}' to {code_case} ({fix_hint}).",
+                )
+            )
+        if _count_words(stem) < spec.min_words_file and stem.lower() not in spec.word_count_exempt:
+            diagnostics.append(
+                _too_few_words(stem, child_rel, "File", "min_words_file", spec.min_words_file)
+            )
+
+    def _walk(current_dir: Path, rel_dir: str, every_name: bool) -> bool:
+        """Judge the names below `rel_dir`; return True when a code file sits below it.
+
+        `every_name` is True under a source root, where every name counts as a code name.
+        """
         try:
             entries = sorted(current_dir.iterdir(), key=lambda p: p.name)
         except OSError:
-            return
+            return False
 
+        naming_on, code_case = _names_inside(rel_dir, spec)
+        holds_code = False
         for entry in entries:
             child_rel = f"{rel_dir}/{entry.name}"
             if entry.is_dir():
@@ -142,115 +284,53 @@ def _check_code_roots(root: Path, spec: StructureSpec) -> list[Diagnostic]:
                     or is_excluded(child_rel, spec)
                 ):
                     continue
-                if child_rel not in visited_dirs and not _is_dot_name(entry.name):
+                child_every_name = every_name or child_rel in source_rels
+                child_holds_code = _walk(entry, child_rel, child_every_name)
+                holds_code = holds_code or child_holds_code
+                if (
+                    naming_on
+                    and (every_name or child_holds_code)
+                    and child_rel not in visited_dirs
+                    and not _is_dot_name(entry.name)
+                ):
                     visited_dirs.add(child_rel)
-                    if entry.name.lower() in active_banned:
-                        diagnostics.append(
-                            Diagnostic(
-                                rule="RL007",
-                                path=child_rel,
-                                line=1,
-                                message=(
-                                    f"Junk-drawer name '{entry.name}' in '{child_rel}' "
-                                    "hides directory responsibility."
-                                ),
-                                fix=(
-                                    f"Rename '{child_rel}' to a descriptive domain or verb-noun "
-                                    "name (or allow it in [naming].allow_names in structure.toml)."
-                                ),
-                            )
-                        )
-                    if code_case_re is not None and code_case_re.fullmatch(entry.name) is None:
-                        diagnostics.append(
-                            Diagnostic(
-                                rule="RL007",
-                                path=child_rel,
-                                line=1,
-                                message=(
-                                    f"Directory name '{entry.name}' in '{child_rel}' does not "
-                                    f"match [naming].code_case = '{spec.code_case}'."
-                                ),
-                                fix=(
-                                    f"Rename '{child_rel}' to {spec.code_case} (or configure "
-                                    "[naming].code_case in structure.toml)."
-                                ),
-                            )
-                        )
-                    if (
-                        _count_words(entry.name) < spec.min_words_dir
-                        and entry.name.lower() not in spec.word_count_exempt
-                    ):
-                        diagnostics.append(
-                            _too_few_words(
-                                entry.name, child_rel, "Directory", "min_words_dir",
-                                spec.min_words_dir,
-                            )
-                        )
-                _walk(entry, child_rel)
+                    _judge_dir(entry.name, child_rel, code_case)
             elif entry.is_file():
                 if entry.name.startswith(".") or is_excluded(child_rel, spec):
                     continue
-                if child_rel in checked_files:
+                if not naming_on:
+                    continue
+                is_code = entry.suffix.lower() in code_extensions
+                holds_code = holds_code or is_code
+                if not (every_name or is_code) or child_rel in checked_files:
                     continue
                 checked_files.add(child_rel)
+                _judge_file(entry, child_rel, code_case)
+        return holds_code
 
-                stem = entry.stem
-                if _is_dunder_stem(stem):
-                    continue
-
-                if stem.lower() in active_banned:
-                    diagnostics.append(
-                        Diagnostic(
-                            rule="RL007",
-                            path=child_rel,
-                            line=1,
-                            message=(
-                                f"Junk-drawer name '{stem}' in '{child_rel}' "
-                                "hides module responsibility."
-                            ),
-                            fix=(
-                                f"Rename '{child_rel}' to a descriptive domain or verb-noun name "
-                                "(or allow it in [naming].allow_names in structure.toml)."
-                            ),
-                        )
-                    )
-
-                if (
-                    entry.suffix.lower() == ".py"
-                    and code_case_re is not None
-                    and code_case_re.fullmatch(stem) is None
-                ):
-                    diagnostics.append(
-                        Diagnostic(
-                            rule="RL007",
-                            path=child_rel,
-                            line=1,
-                            message=(
-                                f"File name '{entry.name}' in '{child_rel}' does not match "
-                                f"[naming].code_case = '{spec.code_case}'."
-                            ),
-                            fix=(
-                                f"Rename '{child_rel}' to {spec.code_case} (or configure "
-                                "[naming].code_case in structure.toml)."
-                            ),
-                        )
-                    )
-
-                if (
-                    entry.suffix.lower() == ".py"
-                    and _count_words(stem) < spec.min_words_file
-                    and stem.lower() not in spec.word_count_exempt
-                ):
-                    diagnostics.append(
-                        _too_few_words(
-                            stem, child_rel, "File", "min_words_file", spec.min_words_file
-                        )
-                    )
-
-    for code_dir, rel_dir in _resolve_code_roots(root, spec):
-        _walk(code_dir, rel_dir)
+    for code_dir, rel_dir in _resolve_dirs(
+        root, spec, list(spec.naming_paths), keep_docs_trees=source_rels
+    ):
+        _walk(code_dir, rel_dir, _under_any(rel_dir, source_rels))
 
     return diagnostics
+
+
+def _case_setting(child_rel: str, code_case: str, spec: StructureSpec) -> tuple[str, str]:
+    """Return `(setting, fix hint)` for the code case that judged `child_rel`."""
+    parent = child_rel.rsplit("/", 1)[0]
+    parts = parent.split("/")
+    for depth in range(len(parts), 0, -1):
+        path = "/".join(parts[:depth])
+        dspec = spec.dirs.get(path)
+        if dspec is not None and dspec.code_case is not None:
+            setting = f'[dirs."{path}"].code_case = \'{code_case}\''
+            return setting, f"or change {setting.split(' = ')[0]} in structure.toml"
+    return (
+        f"[naming].code_case = '{code_case}'",
+        f'or configure [naming].code_case, or code_case on [dirs."{parent}"] for the names '
+        "in that folder only, in structure.toml",
+    )
 
 
 def _check_docs_case(root: Path, spec: StructureSpec) -> list[Diagnostic]:
@@ -268,6 +348,7 @@ def _check_docs_case(root: Path, spec: StructureSpec) -> list[Diagnostic]:
         except OSError:
             return
 
+        naming_on, _code_case = _names_inside(rel_dir, spec)
         for entry in entries:
             child_rel = f"{rel_dir}/{entry.name}"
             if entry.is_dir():
@@ -275,7 +356,11 @@ def _check_docs_case(root: Path, spec: StructureSpec) -> list[Diagnostic]:
                     continue
                 if is_excluded(child_rel, spec):
                     continue
-                if not _is_dot_name(entry.name) and docs_case_re.fullmatch(entry.name) is None:
+                if (
+                    naming_on
+                    and not _is_dot_name(entry.name)
+                    and docs_case_re.fullmatch(entry.name) is None
+                ):
                     diagnostics.append(
                         Diagnostic(
                             rule="RL007",
@@ -293,7 +378,7 @@ def _check_docs_case(root: Path, spec: StructureSpec) -> list[Diagnostic]:
                     )
                 _walk_docs(entry, child_rel)
             elif entry.is_file():
-                if entry.name.startswith(".") or is_excluded(child_rel, spec):
+                if not naming_on or entry.name.startswith(".") or is_excluded(child_rel, spec):
                     continue
                 if entry.suffix.lower() != ".md":
                     continue
@@ -330,7 +415,7 @@ def _check_dir_patterns(root: Path, spec: StructureSpec) -> list[Diagnostic]:
     for rel, dspec in sorted(spec.dirs.items()):
         if dspec.file_pattern is None and dspec.subdir_pattern is None:
             continue
-        if is_excluded(rel, spec):
+        if is_excluded(rel, spec) or not _names_inside(rel, spec)[0]:
             continue
         target_dir = root / rel
         if not target_dir.is_dir():
@@ -397,7 +482,11 @@ def _check_dir_patterns(root: Path, spec: StructureSpec) -> list[Diagnostic]:
 
 
 def check_rl007(root: Path, spec: StructureSpec | None) -> list[Diagnostic]:
-    """Enforce junk-drawer bans, naming casing, minimum word counts, and per-directory patterns."""
+    """Enforce junk-drawer bans, naming casing, minimum word counts, and per-directory patterns.
+
+    Code names are judged across `[naming].paths` (every top-level folder by default), with
+    the per-folder `code_case` and `naming` exceptions from `[dirs."<path>"]`.
+    """
     effective_spec = spec if spec is not None else StructureSpec()
     diagnostics: list[Diagnostic] = []
     diagnostics.extend(_check_code_roots(root, effective_spec))
