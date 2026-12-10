@@ -243,7 +243,9 @@ def format_human(result: LintResult) -> str:
 
     lines: list[str] = []
     if advice:
-        lines.append(f"repo-lint ({result.mode}): {len(errors)} error(s), {len(advice)} advice")
+        lines.append(
+            f"repo-lint ({result.mode}): {len(errors)} rule error(s), {len(advice)} advice"
+        )
     elif errors:
         lines.append(f"repo-lint ({result.mode}): {len(errors)} finding(s)")
     else:

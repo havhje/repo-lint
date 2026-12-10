@@ -45,7 +45,7 @@ By default, `repo-lint` targets the current working directory (`--root` override
 | `--check-ty-diff` | Run `ty check` on diff-scoped Python files and report `error` findings on changed/untracked lines (requires `--diff`). |
 | `--report-only` | Print findings as usual (errors and advice), but exit `0` instead of `1` when findings exist (still exits `2` on config/CLI/tool errors). |
 | `--rules LIST` | Comma-separated subset of rules to run (e.g. `--rules RL001,RL004`). |
-| `--json` | Emit structured JSON output (`mode`, `root`, `rules`, `total`, `counts`, `diagnostics`, plus optional `ruff_diff` / `ty_diff`). Each diagnostic carries `rule`, `path`, `line`, `message`, `fix`, and `level` (`"error"` or `"advice"`); `total` and `counts` count both levels, while `error_total` and `advice_total` count each level. Use the exit code or `error_total` to decide whether a run failed. |
+| `--json` | Emit structured JSON output (`mode`, `root`, `rules`, `total`, `counts`, `diagnostics`, plus optional `ruff_diff` / `ty_diff`). Each diagnostic carries `rule`, `path`, `line`, `message`, `fix`, and `level` (`"error"` or `"advice"`); `total` and `counts` count both levels, while `error_total` and `advice_total` count each level. Use the exit code to decide whether a run failed; `error_total` is the number of rule errors and does not include `ruff_diff` / `ty_diff` results. |
 | `--root PATH` | Target repository root (defaults to the current working directory). |
 
 ### Subcommand `init`
@@ -111,7 +111,7 @@ RL007 = "advice"   # report naming findings without failing the run
 
 A level other than `"error"` / `"advice"` (values are case-sensitive), or two keys that name the same rule ID (`rl004` and `RL004`), exits `2`. A rule ID this version does not know is ignored with one `Warning:` line on `stderr`, so a `structure.toml` written for a newer `repo-lint` keeps working; `stdout` and `--json` output stay clean. Levels work the same with `--all` and `--diff`; `--report-only` still exits `0` whatever the levels are.
 
-In `--json`, `total` and `counts` include advice. Use the exit code or `error_total` to decide whether a run failed.
+In `--json`, `total` and `counts` include advice. Use the exit code to decide whether a run failed; `error_total` is the number of rule errors and does not include `ruff_diff` / `ty_diff` results.
 
 ## `structure.toml` reference
 

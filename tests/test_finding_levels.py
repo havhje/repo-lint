@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from repo_lint.data_models import Diagnostic, LintResult, StructureSpec
+from repo_lint.data_models import Diagnostic, LintResult, StructureSpec, ToolDiffResult
 from repo_lint.entry_points.command_line import main
 from repo_lint.lint_rules import RULE_CHECKS
 from repo_lint.lint_run.rule_runner import apply_finding_levels, format_human
@@ -93,7 +93,7 @@ def test_run_with_only_advice_exits_0_and_prints_it(
 
     assert code == 0
     assert err == ""
-    assert out.splitlines()[0] == "repo-lint (all): 0 error(s), 1 advice"
+    assert out.splitlines()[0] == "repo-lint (all): 0 rule error(s), 1 advice"
     assert "Advice (does not fail the run): 1 finding(s)" in out
     assert f"RL007  {JUNK_NAME_FILE}:1" in out
     assert "Problem:" in out
@@ -108,7 +108,7 @@ def test_run_with_errors_and_advice_exits_1_and_prints_advice_after_errors(
     code, out, _ = _lint(repo, capsys)
 
     assert code == 1
-    assert "repo-lint (all): 1 error(s), 1 advice" in out
+    assert "repo-lint (all): 1 rule error(s), 1 advice" in out
     error_at = out.index(f"RL004  {BARE_NOQA_FILE}:1")
     summary_at = out.index("Summary by rule:")
     advice_heading_at = out.index("Advice (does not fail the run): 1 finding(s)")
@@ -358,7 +358,7 @@ def test_lint_result_separates_errors_from_advice(tmp_path: Path) -> None:
     assert advice_only.errors == ()
     assert advice_only.advice == (advice,)
     assert "RL007  b.py:2" in format_human(advice_only)
-    assert format_human(advice_only).splitlines()[0] == "repo-lint (all): 0 error(s), 1 advice"
+    assert format_human(advice_only).splitlines()[0] == "repo-lint (all): 0 rule error(s), 1 advice"
 
     mixed = LintResult(
         mode="all", root=tmp_path, rules=("RL004", "RL007"), diagnostics=(error, advice),
@@ -366,3 +366,21 @@ def test_lint_result_separates_errors_from_advice(tmp_path: Path) -> None:
     )
     assert mixed.has_errors
     assert mixed.errors == (error,)
+
+
+def test_header_counts_rule_errors_only_when_a_tool_diff_check_fails_the_run(
+    tmp_path: Path,
+) -> None:
+    result = LintResult(
+        mode="diff:HEAD",
+        root=tmp_path,
+        rules=("RL007",),
+        diagnostics=(Diagnostic("RL007", "b.py", 2, "m", "f", level="advice"),),
+        counts={"RL007": 1},
+        ruff_diff=ToolDiffResult(exit_code=1, output="b.py:1:1: F401 unused", files=("b.py",)),
+    )
+
+    assert result.has_errors
+    text = format_human(result)
+    assert text.splitlines()[0] == "repo-lint (diff:HEAD): 0 rule error(s), 1 advice"
+    assert text.index("[ruff-diff] (exit 1)") < text.index("Advice (does not fail the run)")
