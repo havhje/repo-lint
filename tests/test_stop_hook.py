@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -454,3 +455,167 @@ def test_hook_still_hands_back_errors_when_levels_names_an_unknown_rule(tmp_path
 
     assert code == 2
     assert "RL007  src/pkg/utils.py:1" in output
+
+
+NON_ASCII_PATTERN = "^(blåbær|日本語)_[a-z]+\\.py$"
+NEW_FILE = "src/pkg/parser_notes.py"
+
+
+def _repo_with_non_ascii_finding(tmp_path: Path) -> Path:
+    """A repo whose new finding quotes non-ASCII text from `structure.toml`.
+
+    The file names stay ASCII so the report is built the same way in a C locale.
+    """
+    toml = STRUCTURE_TOML.replace(
+        'purpose = "Core package."',
+        f"purpose = \"Core package.\"\nfile_pattern = '{NON_ASCII_PATTERN}'",
+    )
+    repo = _make_repo(
+        tmp_path,
+        {"structure.toml": toml, "src/pkg/__init__.py": "", "src/pkg/core.py": "VALUE = 1\n"},
+    )
+    _write(repo, NEW_FILE, "x = 1\n")
+    return repo
+
+
+def _run_module(
+    args: list[str], stdin_text: str, *, env_changes: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[bytes]:
+    env = {key: value for key, value in os.environ.items() if not key.startswith("PYTHON")}
+    for name in ("LC_ALL", "LC_CTYPE", "LANG"):
+        env.pop(name, None)
+    env.update(env_changes or {})
+    return subprocess.run(
+        [sys.executable, "-m", "repo_lint.entry_points.agent_stop_hook", *args, *LINT_ONLY],
+        input=stdin_text.encode("utf-8"),
+        capture_output=True,
+        check=False,
+        env=env,
+    )
+
+
+ASCII_STDOUT_ENVS = [
+    {"PYTHONIOENCODING": "ascii"},
+    {"LC_ALL": "C", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0"},
+]
+
+
+def test_check_mode_writes_utf8_to_an_ascii_stream(tmp_path: Path) -> None:
+    repo = _repo_with_non_ascii_finding(tmp_path)
+    raw = io.BytesIO()
+    ascii_stdout = io.TextIOWrapper(raw, encoding="ascii")
+
+    code = run_hook(["check", str(repo), *LINT_ONLY], stdin=io.StringIO(""), stdout=ascii_stdout)
+
+    assert code == 2
+    assert NON_ASCII_PATTERN in raw.getvalue().decode("utf-8")
+
+
+@pytest.mark.parametrize("env_changes", ASCII_STDOUT_ENVS)
+def test_check_mode_report_survives_an_ascii_process_stdout(
+    tmp_path: Path, env_changes: dict[str, str]
+) -> None:
+    repo = _repo_with_non_ascii_finding(tmp_path)
+
+    proc = _run_module(["check", str(repo)], "", env_changes=env_changes)
+
+    assert (proc.returncode, proc.stderr) == (2, b"")
+    report = proc.stdout.decode("utf-8")
+    assert "RL007" in report
+    assert NON_ASCII_PATTERN in report
+
+
+@pytest.mark.parametrize("harness", JSON_HARNESSES)
+@pytest.mark.parametrize("env_changes", ASCII_STDOUT_ENVS)
+def test_json_harness_report_survives_an_ascii_process_stdout(
+    tmp_path: Path, harness: str, env_changes: dict[str, str]
+) -> None:
+    repo = _repo_with_non_ascii_finding(tmp_path)
+
+    proc = _run_module([harness], json.dumps(_stop_payload(harness, repo)), env_changes=env_changes)
+
+    assert (proc.returncode, proc.stderr) == (0, b"")
+    assert NON_ASCII_PATTERN in json.loads(proc.stdout.decode("utf-8"))["reason"]
+
+
+@pytest.mark.skipif(not Path("/dev/full").exists(), reason="needs /dev/full")
+@pytest.mark.parametrize(
+    ("mode", "expected_code"), [("claude", 0), ("codex", 0), ("agy", 0), ("check", 2)]
+)
+def test_unwritable_stdout_keeps_the_exit_code_without_noise(
+    tmp_path: Path, mode: str, expected_code: int
+) -> None:
+    repo = _repo_with_non_ascii_finding(tmp_path)
+    args = ["check", str(repo)] if mode == "check" else [mode]
+
+    with open("/dev/full", "w") as full:
+        proc = subprocess.run(
+            [sys.executable, "-m", "repo_lint.entry_points.agent_stop_hook", *args, *LINT_ONLY],
+            input=json.dumps(_stop_payload(mode, repo)),
+            stdout=full,
+            stderr=subprocess.PIPE,
+            text=True,
+            check=False,
+        )
+
+    assert (proc.returncode, proc.stderr) == (expected_code, "")
+
+
+def test_a_stream_that_refuses_writes_keeps_the_exit_code(tmp_path: Path) -> None:
+    repo = _repo_with_non_ascii_finding(tmp_path)
+
+    class _Refusing(io.StringIO):
+        def write(self, _text: str) -> int:
+            raise OSError("no space left on device")
+
+    assert run_hook(["check", str(repo), *LINT_ONLY], stdout=_Refusing()) == 2
+    assert (
+        run_hook(
+            ["claude", *LINT_ONLY],
+            stdin=io.StringIO(json.dumps(_stop_payload("claude", repo))),
+            stdout=_Refusing(),
+        )
+        == 0
+    )
+
+
+def _close_stdout() -> None:
+    os.close(1)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="needs POSIX pipes and file descriptors")
+@pytest.mark.parametrize("stdout_state", ["pipe_without_reader", "closed"])
+@pytest.mark.parametrize(("mode", "expected_code"), [("claude", 0), ("check", 2)])
+def test_stdout_nobody_can_read_keeps_the_exit_code_without_noise(
+    tmp_path: Path, stdout_state: str, mode: str, expected_code: int
+) -> None:
+    repo = _repo_with_non_ascii_finding(tmp_path)
+    args = ["check", str(repo)] if mode == "check" else [mode]
+    command = [sys.executable, "-m", "repo_lint.entry_points.agent_stop_hook", *args, *LINT_ONLY]
+    payload = json.dumps(_stop_payload(mode, repo))
+
+    if stdout_state == "closed":
+        proc = subprocess.run(
+            command,
+            input=payload,
+            stderr=subprocess.PIPE,
+            text=True,
+            check=False,
+            preexec_fn=_close_stdout,
+        )
+    else:
+        read_end, write_end = os.pipe()
+        os.close(read_end)
+        try:
+            proc = subprocess.run(
+                command,
+                input=payload,
+                stdout=write_end,
+                stderr=subprocess.PIPE,
+                text=True,
+                check=False,
+            )
+        finally:
+            os.close(write_end)
+
+    assert (proc.returncode, proc.stderr) == (expected_code, "")
