@@ -109,12 +109,16 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def render_structure_map(root: Path, *, short: bool = False, as_json: bool = False) -> str:
+def render_structure_map(
+    root: Path, *, short: bool = False, as_json: bool = False, with_units: bool = True
+) -> str:
     """Return the structure map of `root` with the unit import graph RL005 builds.
 
     `short` keeps only the tree with purposes and the per-unit uses / used by lines;
-    `as_json` returns JSON instead (the same for both forms). Raises `ConfigError` when
-    `root` is not a directory or has no `structure.toml`.
+    `as_json` returns JSON instead (the same for both forms). `with_units=False` leaves the
+    unit lines out of the text forms and never reads the Python files, which is the slow part
+    in a large repository. Raises `ConfigError` when `root` is not a directory or has no
+    `structure.toml`.
     """
     root = root.resolve()
     if not root.is_dir():
@@ -122,6 +126,8 @@ def render_structure_map(root: Path, *, short: bool = False, as_json: bool = Fal
     spec = load_structure_spec(root)
     if spec is None:
         raise ConfigError(f"Missing structure.toml in {root}.")
+    if not with_units and not as_json:
+        return format_structure_map(spec, None, short=short)
     graph = build_unit_import_graph(root, spec)
     if as_json:
         payload = {"mode": "map", "root": str(root), **structure_map_to_dict(spec, graph)}

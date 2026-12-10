@@ -30,7 +30,7 @@ purpose = "Architectural decision records created lazily when hard-to-reverse tr
 purpose = "repo-lint package as a layered chain: entry_points -> lint_run -> lint_rules -> repo_config -> data_models, with starter_repo as a side branch. See [layers.order]."
 
 [dirs."src/repo_lint/entry_points"]
-purpose = "How a lint gets started: the repo-lint command line and the agent end-of-turn stop hook."
+purpose = "How a lint gets started: the repo-lint command line, the agent end-of-turn stop hook, and the session-start hook that prints the short map."
 
 [dirs."src/repo_lint/lint_run"]
 purpose = "One lint run: select and run rules, format the report, filter to changed lines, and run ruff/ty on the diff."

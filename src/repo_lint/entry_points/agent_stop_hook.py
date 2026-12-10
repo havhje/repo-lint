@@ -328,7 +328,7 @@ def run_hook(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """CLI entrypoint for `repo-lint-hook`."""
+    """Stop-hook entrypoint; the `repo-lint-hook` script starts in `session_start_hook`."""
     args = list(sys.argv[1:] if argv is None else argv)
     return run_hook(args)
 
