@@ -17,6 +17,12 @@ from repo_lint.data_models import (
     ToolExecutionError,
 )
 from repo_lint.entry_points.hook_output_stream import write_utf8_or_silence
+from repo_lint.entry_points.shown_advice_record import (
+    RECORD_FILE_NAME,
+    advice_keys,
+    read_shown_keys,
+    write_shown_keys,
+)
 from repo_lint.lint_rules import ALL_RULES
 from repo_lint.lint_run import (
     compute_diff_scope,
@@ -111,6 +117,14 @@ def _unborn_head_diff_scope(root: Path) -> DiffScope | None:
     )
 
 
+def _shown_advice_file(root: Path) -> Path | None:
+    """Return the record of advice already handed back; it sits in the git folder, untracked."""
+    proc = _run_git(root, ["rev-parse", "--absolute-git-dir"])
+    if proc is None or proc.returncode != 0 or not proc.stdout.strip():
+        return None
+    return Path(proc.stdout.strip()) / RECORD_FILE_NAME
+
+
 def _truncate_reason(text: str, max_chars: int = MAX_REASON_CHARS) -> str:
     if len(text) <= max_chars:
         return text
@@ -134,7 +148,7 @@ def _format_remediation(result: LintResult) -> str:
             "router boundaries, and naming rules):"
         )
     body = format_human(result)
-    return _truncate_reason(f"{header}\n\n{body}")
+    return f"{header}\n\n{body}"
 
 
 def evaluate_stop_hook(
@@ -142,11 +156,15 @@ def evaluate_stop_hook(
     *,
     check_ruff: bool = True,
     check_ty: bool = True,
-    include_advice: bool = False,
+    include_advice: bool = True,
+    advice_once: bool = False,
 ) -> str | None:
     """Evaluate uncommitted changes in a governed repo and return actionable feedback or None.
 
-    Advice findings are left out unless `include_advice` is set.
+    Advice findings are handed back with the errors unless `include_advice` is off. With
+    `advice_once`, an advice finding is handed back one time only: later calls leave it out
+    for as long as it stays in the uncommitted changes, so advice the agent chose not to
+    apply does not come back at the end of every turn. Errors are always handed back.
     """
     root = find_governed_root(cwd)
     if root is None:
@@ -183,8 +201,26 @@ def evaluate_stop_hook(
         return None
 
     diagnostics = filter_diagnostics_for_diff(all_diags, scope, root, spec)
+    record_file: Path | None = None
+    new_advice_keys: list[str] = []
+    repeated_keys: list[str] = []
     if not include_advice:
         diagnostics = [diag for diag in diagnostics if diag.level != LEVEL_ADVICE]
+    elif advice_once:
+        record_file = _shown_advice_file(root)
+    if record_file is not None:
+        advice = [diag for diag in diagnostics if diag.level == LEVEL_ADVICE]
+        shown_keys = read_shown_keys(record_file)
+        repeated: set[int] = set()
+        for diag, key in zip(advice, advice_keys(root, advice), strict=True):
+            if key in shown_keys:
+                repeated.add(id(diag))
+                repeated_keys.append(key)
+            else:
+                new_advice_keys.append(key)
+        diagnostics = [diag for diag in diagnostics if id(diag) not in repeated]
+        # Advice that is gone from the changes leaves the record, so it is new if it returns.
+        write_shown_keys(record_file, repeated_keys)
 
     ruff_diff: ToolDiffResult | None = None
     if check_ruff:
@@ -214,7 +250,11 @@ def evaluate_stop_hook(
         ruff_diff=ruff_diff,
         ty_diff=ty_diff,
     )
-    return _format_remediation(result)
+    reason = _format_remediation(result)
+    if record_file is not None and new_advice_keys and len(reason) <= MAX_REASON_CHARS:
+        # A cut-off report may have lost its advice, so it is only recorded when shown whole.
+        write_shown_keys(record_file, [*repeated_keys, *new_advice_keys])
+    return _truncate_reason(reason)
 
 
 def should_skip_event(harness: str, payload: dict[str, Any]) -> bool:
@@ -257,7 +297,7 @@ def format_hook_output(harness: str, reason: str) -> dict[str, Any]:
 def _parse_hook_args(argv: Sequence[str]) -> tuple[str, list[str], bool, bool, bool]:
     check_ruff = True
     check_ty = True
-    include_advice = False
+    include_advice = True
     positional: list[str] = []
 
     for token in argv:
@@ -265,8 +305,8 @@ def _parse_hook_args(argv: Sequence[str]) -> tuple[str, list[str], bool, bool, b
             check_ruff = False
         elif token == "--no-ty":
             check_ty = False
-        elif token == "--include-advice":
-            include_advice = True
+        elif token == "--no-advice":
+            include_advice = False
         elif token.startswith("-"):
             continue
         else:
@@ -326,6 +366,7 @@ def run_hook(
             check_ruff=check_ruff,
             check_ty=check_ty,
             include_advice=include_advice,
+            advice_once=True,
         )
         if reason:
             answer = json.dumps(format_hook_output(mode, reason))

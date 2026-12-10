@@ -33,7 +33,7 @@ The order a unit declares for its own direct children, its **members** (modules 
 _Avoid_: Sub-layers, nested layers.
 
 **File loop**:
-An import loop between modules in one folder: a group of modules and sub-packages that sit directly in the same folder and import each other in a circle. `RL005` reports one per group at **finding level** `advice`; a loop between units stays an error.
+An import loop between modules in one folder: a group of modules and sub-packages that sit directly in the same folder and import each other in a circle. `RL005` reports one per group, as an error like a loop between units.
 _Avoid_: Circular dependency, cycle.
 
 **Public interface**:
@@ -41,7 +41,7 @@ The front door of a unit: the unit's own module (`__init__.py` of a subpackage, 
 _Avoid_: API surface, facade.
 
 **Pass-through module**:
-A module that adds a layer to trace and no behaviour: it holds only re-exporting imports and `__all__`, or every function in it hands the same arguments, unchanged, to one imported function. `RL008` reports it as advice; `[pass_through].allow` in `structure.toml` lists deliberate exceptions.
+A module that adds a layer to trace and no behaviour: it holds only re-exporting imports and `__all__`, or every function in it hands the same arguments, unchanged, to one imported function. `RL008` reports it as an error; `[pass_through].allow` in `structure.toml` lists deliberate exceptions.
 _Avoid_: Shim, wrapper, facade.
 
 **Diagnostic**:

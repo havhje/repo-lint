@@ -137,9 +137,9 @@ def test_without_an_inner_order_only_loops_are_reported(tmp_path: Path) -> None:
     findings = _rl005(tmp_path)
 
     assert len(findings) == 1
-    assert findings[0].level == "advice"
+    assert findings[0].level == "error"
     assert "low_part -> mid_part/ -> low_part" in findings[0].message
-    assert main(["--all", "--rules", "RL005", "--root", str(tmp_path)]) == 0
+    assert main(["--all", "--rules", "RL005", "--root", str(tmp_path)]) == 1
 
 
 def test_unlisted_member_is_unconstrained_without_require_all_units(tmp_path: Path) -> None:

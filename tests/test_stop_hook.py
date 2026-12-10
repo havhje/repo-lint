@@ -385,24 +385,30 @@ def _advice_repo(tmp_path: Path) -> Path:
     )
 
 
-@pytest.mark.parametrize("harness", JSON_HARNESSES)
-def test_json_harness_is_silent_when_new_findings_are_advice_only(
-    tmp_path: Path, harness: str
-) -> None:
+def test_no_advice_flag_keeps_advice_only_runs_silent(tmp_path: Path) -> None:
     repo = _advice_repo(tmp_path)
     _write(repo, "src/pkg/utils.py", "x = 1\n")
 
-    assert _run([harness, *LINT_ONLY], _stop_payload(harness, repo)) == (0, "")
+    for harness in JSON_HARNESSES:
+        args = [harness, *LINT_ONLY, "--no-advice"]
+        assert _run(args, _stop_payload(harness, repo)) == (0, "")
+    assert _run(["check", str(repo), *LINT_ONLY, "--no-advice"]) == (0, "")
 
 
-def test_pi_check_mode_is_silent_when_new_findings_are_advice_only(tmp_path: Path) -> None:
+def test_no_advice_flag_hands_back_errors_without_advice(tmp_path: Path) -> None:
     repo = _advice_repo(tmp_path)
     _write(repo, "src/pkg/utils.py", "x = 1\n")
+    _write(repo, "src/pkg/parser.py", "import os  # noqa\n")
 
-    assert _run(["check", str(repo), *LINT_ONLY]) == (0, "")
+    code, output = _run(["check", str(repo), *LINT_ONLY, "--no-advice"])
+
+    assert code == 2
+    assert "RL004  src/pkg/parser.py:1" in output
+    assert "src/pkg/utils.py" not in output
+    assert "advice" not in output.lower()
 
 
-def test_hook_hands_back_errors_without_advice_by_default(tmp_path: Path) -> None:
+def test_hook_hands_back_advice_with_the_errors_by_default(tmp_path: Path) -> None:
     repo = _advice_repo(tmp_path)
     _write(repo, "src/pkg/utils.py", "x = 1\n")
     _write(repo, "src/pkg/parser.py", "import os  # noqa\n")
@@ -411,33 +417,120 @@ def test_hook_hands_back_errors_without_advice_by_default(tmp_path: Path) -> Non
 
     assert code == 2
     assert "RL004  src/pkg/parser.py:1" in output
-    assert "src/pkg/utils.py" not in output
-    assert "advice" not in output.lower()
-
-
-def test_hook_include_advice_flag_adds_advice_to_the_hand_back(tmp_path: Path) -> None:
-    repo = _advice_repo(tmp_path)
-    _write(repo, "src/pkg/utils.py", "x = 1\n")
-    _write(repo, "src/pkg/parser.py", "import os  # noqa\n")
-
-    code, output = _run(["check", str(repo), *LINT_ONLY, "--include-advice"])
-
-    assert code == 2
-    assert "RL004  src/pkg/parser.py:1" in output
     assert "Advice (does not fail the run): 1 finding(s)" in output
     assert "RL007  src/pkg/utils.py:1" in output
 
 
-def test_hook_include_advice_flag_hands_back_advice_only_runs(tmp_path: Path) -> None:
+@pytest.mark.parametrize("harness", JSON_HARNESSES)
+def test_json_harness_hands_back_advice_only_runs_by_default(tmp_path: Path, harness: str) -> None:
     repo = _advice_repo(tmp_path)
     _write(repo, "src/pkg/utils.py", "x = 1\n")
 
-    code, output = _run(["claude", *LINT_ONLY, "--include-advice"], _stop_payload("claude", repo))
+    code, output = _run([harness, *LINT_ONLY], _stop_payload(harness, repo))
 
     assert code == 0
     reason = json.loads(output)["reason"]
     assert "RL007  src/pkg/utils.py:1" in reason
     assert "advice only" in reason
+
+
+def _claude_reason(repo: Path) -> str | None:
+    code, output = _run(["claude", *LINT_ONLY], _stop_payload("claude", repo))
+    assert code == 0
+    return json.loads(output)["reason"] if output else None
+
+
+def test_advice_the_agent_left_alone_is_not_handed_back_again(tmp_path: Path) -> None:
+    repo = _advice_repo(tmp_path)
+    _write(repo, "src/pkg/utils.py", "x = 1\n")
+
+    first = _claude_reason(repo)
+
+    assert first is not None and "RL007  src/pkg/utils.py:1" in first
+    assert _claude_reason(repo) is None
+    assert _claude_reason(repo) is None
+
+
+def test_shown_advice_stays_quiet_when_its_line_moves(tmp_path: Path) -> None:
+    repo = _make_repo(
+        tmp_path,
+        {
+            "structure.toml": STRUCTURE_TOML,
+            "src/pkg/__init__.py": "",
+            "src/pkg/core.py": "VALUE = 1\n",
+        },
+    )
+    _write(repo, "src/pkg/core.py", "VALUE = 1\n# result = load(path)\n")
+    first = _claude_reason(repo)
+    assert first is not None and "RL004  src/pkg/core.py:2" in first
+
+    _write(repo, "src/pkg/core.py", "VALUE = 1\nOTHER = 2\n\n# result = load(path)\n")
+
+    assert _claude_reason(repo) is None
+
+
+def test_new_advice_is_handed_back_without_the_advice_already_shown(tmp_path: Path) -> None:
+    repo = _advice_repo(tmp_path)
+    _write(repo, "src/pkg/utils.py", "x = 1\n")
+    assert _claude_reason(repo) is not None
+
+    _write(repo, "src/pkg/helpers.py", "y = 2\n")
+    second = _claude_reason(repo)
+
+    assert second is not None
+    assert "RL007  src/pkg/helpers.py:1" in second
+    assert "src/pkg/utils.py" not in second
+
+
+def test_errors_are_handed_back_every_time_and_shown_advice_is_left_out(tmp_path: Path) -> None:
+    repo = _advice_repo(tmp_path)
+    _write(repo, "src/pkg/utils.py", "x = 1\n")
+    _write(repo, "src/pkg/parser.py", "import os  # noqa\n")
+    first = _claude_reason(repo)
+    assert first is not None and "RL007  src/pkg/utils.py:1" in first
+
+    second = _claude_reason(repo)
+
+    assert second is not None
+    assert "RL004  src/pkg/parser.py:1" in second
+    assert "src/pkg/utils.py" not in second
+
+
+def test_advice_that_went_away_is_handed_back_when_it_returns(tmp_path: Path) -> None:
+    repo = _advice_repo(tmp_path)
+    _write(repo, "src/pkg/utils.py", "x = 1\n")
+    assert _claude_reason(repo) is not None
+    (repo / "src/pkg/utils.py").unlink()
+    _write(repo, "src/pkg/parser.py", "VALUE = 2\n")
+    assert _claude_reason(repo) is None
+
+    _write(repo, "src/pkg/utils.py", "x = 1\n")
+
+    again = _claude_reason(repo)
+    assert again is not None and "RL007  src/pkg/utils.py:1" in again
+
+
+def test_check_mode_hands_back_the_same_advice_every_time(tmp_path: Path) -> None:
+    repo = _advice_repo(tmp_path)
+    _write(repo, "src/pkg/utils.py", "x = 1\n")
+    assert _claude_reason(repo) is not None
+
+    for _ in range(2):
+        code, output = _run(["check", str(repo), *LINT_ONLY])
+        assert code == 2
+        assert "RL007  src/pkg/utils.py:1" in output
+
+
+def test_the_record_of_shown_advice_is_not_an_uncommitted_change(tmp_path: Path) -> None:
+    repo = _advice_repo(tmp_path)
+    _write(repo, "src/pkg/utils.py", "x = 1\n")
+    assert _claude_reason(repo) is not None
+
+    status = subprocess.run(
+        ["git", "status", "--porcelain"], cwd=repo, capture_output=True, text=True, check=True
+    )
+
+    assert status.stdout.split() == ["??", "src/pkg/utils.py"]
 
 
 def test_hook_still_hands_back_errors_when_levels_names_an_unknown_rule(tmp_path: Path) -> None:

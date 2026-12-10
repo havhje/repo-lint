@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from repo_lint.data_models import LEVEL_ADVICE, LEVEL_ERROR, Diagnostic
+from repo_lint.data_models import LEVEL_ERROR, Diagnostic
 from repo_lint.entry_points.command_line import main
 from repo_lint.lint_run.rule_runner import run_rules
 
@@ -31,7 +31,7 @@ def _two_file_loop(root: Path) -> None:
     _write(root, "src/app/core_logic/beta_part.py", "from app.core_logic.alpha_part import run\n")
 
 
-def test_two_modules_in_one_folder_importing_each_other_is_an_advice_finding(
+def test_two_modules_in_one_folder_importing_each_other_is_an_error(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _two_file_loop(tmp_path)
@@ -41,7 +41,7 @@ def test_two_modules_in_one_folder_importing_each_other_is_an_advice_finding(
     assert len(findings) == 1
     finding = findings[0]
     assert finding.rule == "RL005"
-    assert finding.level == LEVEL_ADVICE
+    assert finding.level == LEVEL_ERROR
     assert (finding.path, finding.line) == ("src/app/core_logic/alpha_part.py", 2)
     assert finding.message == (
         "Import loop between modules in src/app/core_logic/: "
@@ -54,8 +54,8 @@ def test_two_modules_in_one_folder_importing_each_other_is_an_advice_finding(
     assert "third module in src/app/core_logic/" in finding.fix
     assert "[layers].detect_cycles = false" in finding.fix
 
-    assert main(["--all", "--rules", "RL005", "--root", str(tmp_path)]) == 0
-    assert "Advice (does not fail the run)" in capsys.readouterr().out
+    assert main(["--all", "--rules", "RL005", "--root", str(tmp_path)]) == 1
+    assert "Advice (does not fail the run)" not in capsys.readouterr().out
 
 
 def test_levels_raise_the_file_loop_to_an_error(tmp_path: Path) -> None:
@@ -221,7 +221,7 @@ def test_top_level_init_and_a_unit_importing_package_names_is_a_file_loop(
     findings = _rl005(tmp_path)
 
     assert [(f.path, f.line, f.level) for f in findings] == [
-        ("src/app/__init__.py", 1, LEVEL_ADVICE)
+        ("src/app/__init__.py", 1, LEVEL_ERROR)
     ]
     assert "in src/app/: __init__ -> core_logic/ -> __init__" in findings[0].message
 
@@ -236,7 +236,7 @@ def test_file_loop_inside_a_workspace_package(tmp_path: Path) -> None:
     findings = _rl005(tmp_path)
 
     assert [(f.path, f.line, f.level) for f in findings] == [
-        (f"{folder}/alpha_part.py", 1, LEVEL_ADVICE)
+        (f"{folder}/alpha_part.py", 1, LEVEL_ERROR)
     ]
     assert f"in {folder}/: alpha_part -> beta_part -> alpha_part" in findings[0].message
 
@@ -246,10 +246,10 @@ def test_json_output_has_no_extra_keys_for_a_file_loop(
 ) -> None:
     _two_file_loop(tmp_path)
 
-    assert main(["--all", "--rules", "RL005", "--json", "--root", str(tmp_path)]) == 0
+    assert main(["--all", "--rules", "RL005", "--json", "--root", str(tmp_path)]) == 1
     payload = json.loads(capsys.readouterr().out)
 
-    assert payload["advice_total"] == 1
+    assert payload["error_total"] == 1
     assert sorted(payload["diagnostics"][0]) == ["fix", "level", "line", "message", "path", "rule"]
 
 
@@ -304,9 +304,9 @@ def test_diff_reports_a_file_loop_at_the_changed_import_that_closes_it(
     assert payload["total"] == 1
     finding = payload["diagnostics"][0]
     assert (finding["path"], finding["line"]) == ("src/app/core_logic/beta_part.py", 2)
-    assert finding["level"] == "advice"
+    assert finding["level"] == "error"
     assert "alpha_part -> beta_part -> alpha_part" in finding["message"]
-    assert main(["--diff", "main", "--rules", "RL005", "--root", str(tmp_path)]) == 0
+    assert main(["--diff", "main", "--rules", "RL005", "--root", str(tmp_path)]) == 1
 
 
 def test_diff_reports_a_file_loop_at_its_first_import_when_that_line_changed(
@@ -366,11 +366,15 @@ def test_imports_under_a_main_guard_do_not_form_a_file_loop(tmp_path: Path) -> N
     assert _rl005(tmp_path) == []
 
 
-def test_show_advice_false_hides_the_file_loop(
+def test_file_loop_lowered_to_advice_is_hidden_by_show_advice_false(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _two_file_loop(tmp_path)
-    _write(tmp_path, "structure.toml", "[lint]\nshow_advice = false\n")
+    _write(
+        tmp_path,
+        "structure.toml",
+        '[lint]\nshow_advice = false\n\n[lint.levels]\nRL005 = "advice"\n',
+    )
 
     assert _rl005(tmp_path) == []
     assert main(["--all", "--rules", "RL005", "--root", str(tmp_path)]) == 0

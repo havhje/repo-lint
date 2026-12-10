@@ -11,7 +11,7 @@ import ast
 from dataclasses import dataclass
 from pathlib import Path
 
-from repo_lint.data_models import LEVEL_ADVICE, Diagnostic, InnerOrderSpec, LayerSpec
+from repo_lint.data_models import Diagnostic, InnerOrderSpec, LayerSpec
 
 INIT_NAME = "__init__"
 MAX_IMPORTS_SHOWN = 6
@@ -260,7 +260,6 @@ def _loop_diagnostic(
             "Modules in one folder must not import each other in a circle."
         ),
         fix=f"{fix} (or set [layers].detect_cycles = false in structure.toml).",
-        level=LEVEL_ADVICE,
         also_at=tuple(places[1:]),
     )
 
@@ -404,7 +403,7 @@ def check_folder_imports(
     `[layers].allow_same_layer` applies here too.
 
     With `[layers].detect_cycles`, each group of modules and sub-packages of one folder
-    that import each other in a circle is one advice finding. Only imports that run when
+    that import each other in a circle is one finding. Only imports that run when
     the module is imported count: imports inside a function, under `if TYPE_CHECKING:`
     and under `if __name__ == "__main__":` are left out, and so are imports the inner
     order already reports. In `unit_folder`, whose children are the units, only groups

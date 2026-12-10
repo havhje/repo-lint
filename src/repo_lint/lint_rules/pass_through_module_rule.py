@@ -3,7 +3,7 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-from repo_lint.data_models import LEVEL_ADVICE, Diagnostic, StructureSpec
+from repo_lint.data_models import Diagnostic, StructureSpec
 from repo_lint.repo_config import (
     iter_source_python_files,
     normalize_rel_path,
@@ -331,7 +331,7 @@ def _target_text(targets: list[ModuleParts], root: Path, source_roots: list[Path
 
 
 def check_rl008(root: Path, spec: StructureSpec | None) -> list[Diagnostic]:
-    """Report modules that only re-export or forward to other modules, as advice."""
+    """Report modules that only re-export or forward to other modules."""
     effective_spec = spec if spec is not None else StructureSpec()
     source_roots = resolve_source_roots(root, effective_spec)
     diagnostics: list[Diagnostic] = []
@@ -364,7 +364,6 @@ def check_rl008(root: Path, spec: StructureSpec | None) -> list[Diagnostic]:
                     f"or give '{rel_path}' real behaviour. If the module must stay as it is, "
                     f"add '{rel_path}' to [pass_through].allow in structure.toml."
                 ),
-                level=LEVEL_ADVICE,
             )
         )
 

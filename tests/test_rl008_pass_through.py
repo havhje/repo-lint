@@ -89,12 +89,12 @@ def _lint(repo: Path, capsys: pytest.CaptureFixture[str], *flags: str) -> tuple[
     return code, captured.out, captured.err
 
 
-def test_re_export_module_is_reported_as_advice_with_target_and_fix(tmp_path: Path) -> None:
+def test_re_export_module_is_reported_with_target_and_fix(tmp_path: Path) -> None:
     repo = _repo(tmp_path, RE_EXPORT_SOURCE)
 
     diags = _rl008(repo)
 
-    assert [(d.rule, d.path, d.line, d.level) for d in diags] == [("RL008", SHIM, 5, "advice")]
+    assert [(d.rule, d.path, d.line, d.level) for d in diags] == [("RL008", SHIM, 5, "error")]
     diag = diags[0]
     assert "Pass-through module" in diag.message
     assert f"'{SHIM}'" in diag.message
@@ -110,7 +110,7 @@ def test_forwarding_functions_module_is_reported_at_first_forwarder(tmp_path: Pa
 
     diags = _rl008(repo)
 
-    assert [(d.path, d.line, d.level) for d in diags] == [(SHIM, 4, "advice")]
+    assert [(d.path, d.line, d.level) for d in diags] == [(SHIM, 4, "error")]
     assert "every function in it only passes its arguments on" in diags[0].message
     assert f"pkg.order_core ({CORE})" in diags[0].message
 
@@ -422,7 +422,7 @@ def test_runs_without_structure_toml(tmp_path: Path) -> None:
     repo = _repo(tmp_path, RE_EXPORT_SOURCE)
     (repo / "structure.toml").unlink()
 
-    assert [(d.path, d.level) for d in _rl008(repo)] == [(SHIM, "advice")]
+    assert [(d.path, d.level) for d in _rl008(repo)] == [(SHIM, "error")]
 
 
 @pytest.mark.parametrize(
@@ -472,41 +472,47 @@ def test_invalid_allow_list_is_a_config_error(
     assert expected in err
 
 
-def test_default_level_exits_0_and_prints_the_advice(
+def test_default_level_exits_1_and_prints_the_error(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     repo = _repo(tmp_path, RE_EXPORT_SOURCE)
 
     code, out, _ = _lint(repo, capsys)
 
-    assert code == 0
-    assert "0 rule error(s), 1 advice" in out
-    assert "== RL008: Pass-through modules (1) ==" in out
-    assert f"RL008  {SHIM}:5" in out
-
-    code, out, _ = _lint(repo, capsys, "--json")
-    assert code == 0
-    payload = json.loads(out)
-    assert [(d["rule"], d["path"], d["level"]) for d in payload["diagnostics"]] == [
-        ("RL008", SHIM, "advice")
-    ]
-
-
-def test_level_config_raises_rl008_to_error(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    repo = _repo(tmp_path, RE_EXPORT_SOURCE, '\n[lint.levels]\nRL008 = "error"\n')
-
-    code, out, _ = _lint(repo, capsys)
-
     assert code == 1
     assert "1 finding(s)" in out
+    assert "== RL008: Pass-through modules (1) ==" in out
     assert f"RL008  {SHIM}:5" in out
     assert "Advice" not in out
 
+    code, out, _ = _lint(repo, capsys, "--json")
+    assert code == 1
+    payload = json.loads(out)
+    assert [(d["rule"], d["path"], d["level"]) for d in payload["diagnostics"]] == [
+        ("RL008", SHIM, "error")
+    ]
 
-def test_show_advice_false_hides_rl008(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    repo = _repo(tmp_path, RE_EXPORT_SOURCE, "\n[lint]\nshow_advice = false\n")
+
+def test_level_config_lowers_rl008_to_advice(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = _repo(tmp_path, RE_EXPORT_SOURCE, '\n[lint.levels]\nRL008 = "advice"\n')
+
+    code, out, _ = _lint(repo, capsys)
+
+    assert code == 0
+    assert "0 rule error(s), 1 advice" in out
+    assert f"RL008  {SHIM}:5" in out
+
+
+def test_rl008_lowered_to_advice_is_hidden_by_show_advice_false(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = _repo(
+        tmp_path,
+        RE_EXPORT_SOURCE,
+        '\n[lint]\nshow_advice = false\n\n[lint.levels]\nRL008 = "advice"\n',
+    )
 
     code, out, _ = _lint(repo, capsys)
 
@@ -533,12 +539,12 @@ def test_diff_reports_new_and_changed_pass_throughs_but_not_untouched_ones(
     _write(repo, "src/pkg/order_facade.py", FORWARDER_SOURCE)
 
     code, out, _ = _lint(repo, capsys, "--diff", "HEAD", "--json")
-    assert code == 0
+    assert code == 1
     assert [(d["rule"], d["path"], d["level"]) for d in json.loads(out)["diagnostics"]] == [
-        ("RL008", "src/pkg/order_alias.py", "advice"),
-        ("RL008", "src/pkg/order_facade.py", "advice"),
+        ("RL008", "src/pkg/order_alias.py", "error"),
+        ("RL008", "src/pkg/order_facade.py", "error"),
     ]
 
-    _write(repo, "structure.toml", BASE_TOML + '\n[lint.levels]\nRL008 = "error"\n')
+    _write(repo, "structure.toml", BASE_TOML + '\n[lint.levels]\nRL008 = "advice"\n')
     code, _, _ = _lint(repo, capsys, "--diff", "HEAD")
-    assert code == 1
+    assert code == 0
