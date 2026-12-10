@@ -14,7 +14,7 @@ def _write_utf8(stream: TextIO, text: str) -> None:
         stream.write(text)
     else:
         stream.flush()
-        buffer.write(text.encode("utf-8"))
+        buffer.write(text.encode("utf-8", errors="surrogateescape"))
     stream.flush()
 
 
