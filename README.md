@@ -45,7 +45,7 @@ By default, `repo-lint` targets the current working directory (`--root` override
 | `--check-ty-diff` | Run `ty check` on diff-scoped Python files and report `error` findings on changed/untracked lines (requires `--diff`). |
 | `--report-only` | Print findings as usual (errors and advice), but exit `0` instead of `1` when findings exist (still exits `2` on config/CLI/tool errors). |
 | `--rules LIST` | Comma-separated subset of rules to run (e.g. `--rules RL001,RL004`). |
-| `--json` | Emit structured JSON output (`mode`, `root`, `rules`, `total`, `counts`, `diagnostics`, plus optional `ruff_diff` / `ty_diff`). Each diagnostic carries `rule`, `path`, `line`, `message`, `fix`, and `level` (`"error"` or `"advice"`); `total` and `counts` count both levels. |
+| `--json` | Emit structured JSON output (`mode`, `root`, `rules`, `total`, `counts`, `diagnostics`, plus optional `ruff_diff` / `ty_diff`). Each diagnostic carries `rule`, `path`, `line`, `message`, `fix`, and `level` (`"error"` or `"advice"`); `total` and `counts` count both levels, while `error_total` and `advice_total` count each level. Use the exit code or `error_total` to decide whether a run failed. |
 | `--root PATH` | Target repository root (defaults to the current working directory). |
 
 ### Subcommand `init`
@@ -107,11 +107,15 @@ show_advice = true
 RL007 = "advice"   # report naming findings without failing the run
 ```
 
-An unknown rule ID or a level other than `"error"` / `"advice"` in `[lint.levels]` exits `2`. Levels work the same with `--all` and `--diff`; `--report-only` still exits `0` whatever the levels are.
+`[lint.levels].<RULE_ID>` sets every finding of that rule, including sub-checks that default to advice, so raising a rule to `"error"` also promotes any advice sub-check that rule has now or gains later. Lowering a rule to `"advice"` together with `show_advice = false` hides that rule's findings completely, and the run reports `0` findings.
+
+A level other than `"error"` / `"advice"` (values are case-sensitive), or two keys that name the same rule ID (`rl004` and `RL004`), exits `2`. A rule ID this version does not know is ignored with one `Warning:` line on `stderr`, so a `structure.toml` written for a newer `repo-lint` keeps working; `stdout` and `--json` output stay clean. Levels work the same with `--all` and `--diff`; `--report-only` still exits `0` whatever the levels are.
+
+In `--json`, `total` and `counts` include advice. Use the exit code or `error_total` to decide whether a run failed.
 
 ## `structure.toml` reference
 
-All tables in `structure.toml` are optional. When `structure.toml` is absent, `RL001` is a no-op and `RL005` only reports import loops, while `RL002`, `RL003`, `RL004`, `RL006`, and `RL007` run with safe defaults. Invalid TOML, wrong types, limits `< 1`, invalid naming cases, invalid `[lint.levels]` entries, or invalid regexes exit `2`.
+All tables in `structure.toml` are optional. When `structure.toml` is absent, `RL001` is a no-op and `RL005` only reports import loops, while `RL002`, `RL003`, `RL004`, `RL006`, and `RL007` run with safe defaults. Invalid TOML, wrong types, limits `< 1`, invalid naming cases, invalid `[lint.levels]` values, or invalid regexes exit `2`.
 
 Built-in exclusions always skip dot-files/dot-directories (`.git`, `.github`, `.venv`, `.scratch`, etc.), common build/cache directories (`__pycache__`, `.pytest_cache`, `.ruff_cache`, `.mypy_cache`, `node_modules`, `dist`, `build`), and Git-ignored paths inside Git repositories (disable via `[lint].respect_gitignore = false`). To lint chosen dot-directories, list them in `[lint].include_dot_dirs` (see [Linting dot-folders](#linting-dot-folders)).
 

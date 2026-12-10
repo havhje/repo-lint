@@ -78,6 +78,8 @@ def test_cli_all_and_json_end_to_end(tmp_path: Path) -> None:
         "root",
         "rules",
         "total",
+        "error_total",
+        "advice_total",
         "counts",
         "diagnostics",
     }
@@ -296,6 +298,8 @@ def test_report_only_vs_fail_on_findings_and_outputs(
         "root": str(tmp_path.resolve()),
         "rules": ["RL004", "RL001", "RL002"],
         "total": 3,
+        "error_total": 3,
+        "advice_total": 0,
         "counts": {"RL004": 2, "RL001": 1, "RL002": 0},
         "diagnostics": [
             {

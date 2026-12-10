@@ -437,3 +437,20 @@ def test_hook_include_advice_flag_hands_back_advice_only_runs(tmp_path: Path) ->
     reason = json.loads(output)["reason"]
     assert "RL007  src/pkg/utils.py:1" in reason
     assert "advice only" in reason
+
+
+def test_hook_still_hands_back_errors_when_levels_names_an_unknown_rule(tmp_path: Path) -> None:
+    repo = _make_repo(
+        tmp_path,
+        {
+            "structure.toml": STRUCTURE_TOML + '\n[lint.levels]\nRL999 = "error"\n',
+            "src/pkg/__init__.py": "",
+            "src/pkg/core.py": "VALUE = 1\n",
+        },
+    )
+    _write(repo, "src/pkg/utils.py", "x = 1\n")
+
+    code, output = _run(["check", str(repo), *LINT_ONLY])
+
+    assert code == 2
+    assert "RL007  src/pkg/utils.py:1" in output

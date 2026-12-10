@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -92,6 +93,7 @@ def test_run_with_only_advice_exits_0_and_prints_it(
 
     assert code == 0
     assert err == ""
+    assert out.splitlines()[0] == "repo-lint (all): 0 error(s), 1 advice"
     assert "Advice (does not fail the run): 1 finding(s)" in out
     assert f"RL007  {JUNK_NAME_FILE}:1" in out
     assert "Problem:" in out
@@ -106,7 +108,7 @@ def test_run_with_errors_and_advice_exits_1_and_prints_advice_after_errors(
     code, out, _ = _lint(repo, capsys)
 
     assert code == 1
-    assert "repo-lint (all): 1 finding(s), 1 advice" in out
+    assert "repo-lint (all): 1 error(s), 1 advice" in out
     error_at = out.index(f"RL004  {BARE_NOQA_FILE}:1")
     summary_at = out.index("Summary by rule:")
     advice_heading_at = out.index("Advice (does not fail the run): 1 finding(s)")
@@ -130,6 +132,8 @@ def test_json_carries_the_level_of_each_finding(
         ("RL007", "advice"),
     }
     assert payload["total"] == 2
+    assert payload["error_total"] == 1
+    assert payload["advice_total"] == 1
     assert payload["counts"]["RL007"] == 1
 
 
@@ -246,12 +250,22 @@ def test_diff_mode_reports_new_advice_without_failing(
             "Invalid [lint.levels].RL007 'warning' in structure.toml. "
             "Expected one of: advice, error.",
         ),
-        ("[lint.levels]\nRL007 = 1\n", "[lint.levels].RL007 in structure.toml must be a string."),
-        ('[lint]\nlevels = "advice"\n', "[lint.levels] in structure.toml must be a TOML table."),
         (
-            '[lint.levels]\nRL999 = "advice"\n',
-            "Unknown rule ID(s) in [lint.levels] in structure.toml: RL999.",
+            "[lint.levels]\nRL007 = 1\n",
+            "[lint.levels].RL007 in structure.toml must be a string. "
+            "Expected one of: advice, error.",
         ),
+        (
+            '[lint.levels]\nRL007 = "Advice"\n',
+            "Invalid [lint.levels].RL007 'Advice' in structure.toml. "
+            "Expected one of: advice, error.",
+        ),
+        (
+            '[lint.levels]\nrl004 = "advice"\nRL004 = "error"\n',
+            "[lint.levels] keys 'rl004' and 'RL004' in structure.toml name the same rule ID "
+            "RL004. Keep one of them.",
+        ),
+        ('[lint]\nlevels = "advice"\n', "[lint.levels] in structure.toml must be a TOML table."),
         ('[lint]\nshow_advice = "no"\n', "[lint].show_advice in structure.toml must be a boolean."),
     ],
 )
@@ -267,6 +281,70 @@ def test_invalid_level_config_exits_2_and_names_the_key(
     assert expected in err
 
 
+def test_unknown_rule_id_in_levels_is_ignored_with_a_warning_on_stderr(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = _repo(tmp_path, '[lint.levels]\nRL998 = "error"\nRL999 = "advice"\n')
+
+    code, out, err = _lint(repo, capsys, "--json")
+
+    assert code == 1
+    payload = json.loads(out)
+    assert [(d["rule"], d["level"]) for d in payload["diagnostics"]] == [("RL007", "error")]
+    assert err.splitlines() == [
+        "Warning: [lint.levels] in structure.toml names unknown rule ID(s) RL998, RL999; "
+        "these entries are ignored. Valid rules: "
+        "RL001, RL002, RL003, RL004, RL005, RL006, RL007."
+    ]
+
+    code, out, err = _lint(repo, capsys)
+    assert code == 1
+    assert f"RL007  {JUNK_NAME_FILE}:1" in out
+    assert "Warning" not in out
+    assert err.count("Warning: [lint.levels]") == 1
+
+
+def test_unknown_rule_id_in_levels_keeps_a_clean_run_at_exit_0(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = _repo(tmp_path, '[lint.levels]\nRL007 = "advice"\nRL008 = "error"\n')
+
+    code, out, err = _lint(repo, capsys, "--json")
+
+    assert code == 0
+    assert [d["level"] for d in json.loads(out)["diagnostics"]] == ["advice"]
+    assert "RL008" in err
+
+
+def test_diagnostic_rejects_an_unknown_level() -> None:
+    untyped_level: Any = "warning"
+
+    with pytest.raises(ValueError, match="Invalid Diagnostic level 'warning'"):
+        Diagnostic("RL004", "a.py", 1, "m", "f", level=untyped_level)
+
+
+def test_lint_result_counts_errors_and_advice_per_rule(tmp_path: Path) -> None:
+    result = LintResult(
+        mode="all",
+        root=tmp_path,
+        rules=("RL004", "RL007"),
+        diagnostics=(
+            Diagnostic("RL004", "a.py", 1, "m", "f"),
+            Diagnostic("RL007", "b.py", 1, "m", "f"),
+            Diagnostic("RL007", "c.py", 1, "m", "f", level="advice"),
+        ),
+        counts={"RL004": 1, "RL007": 2},
+    )
+
+    assert result.error_counts == {"RL004": 1, "RL007": 1}
+    assert result.advice_counts == {"RL004": 0, "RL007": 1}
+    payload = result.to_dict()
+    assert payload["total"] == 3
+    assert payload["counts"] == {"RL004": 1, "RL007": 2}
+    assert payload["error_total"] == 2
+    assert payload["advice_total"] == 1
+
+
 def test_lint_result_separates_errors_from_advice(tmp_path: Path) -> None:
     error = Diagnostic("RL004", "a.py", 1, "m", "f")
     advice = Diagnostic("RL007", "b.py", 2, "m", "f", level="advice")
@@ -280,6 +358,7 @@ def test_lint_result_separates_errors_from_advice(tmp_path: Path) -> None:
     assert advice_only.errors == ()
     assert advice_only.advice == (advice,)
     assert "RL007  b.py:2" in format_human(advice_only)
+    assert format_human(advice_only).splitlines()[0] == "repo-lint (all): 0 error(s), 1 advice"
 
     mixed = LintResult(
         mode="all", root=tmp_path, rules=("RL004", "RL007"), diagnostics=(error, advice),

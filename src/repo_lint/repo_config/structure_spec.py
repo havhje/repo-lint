@@ -6,9 +6,12 @@ from pathlib import Path
 from typing import Any
 
 from repo_lint.data_models import (
+    LEVEL_ADVICE,
+    LEVEL_ERROR,
     VALID_LEVELS,
     ConfigError,
     DirSpec,
+    FindingLevel,
     LayerSpec,
     StructureSpec,
 )
@@ -105,20 +108,33 @@ def _parse_include_dot_dirs(value: Any) -> tuple[str, ...]:
     return tuple(names)
 
 
-def _parse_levels(lint_table: dict[str, Any]) -> dict[str, str]:
+def _parse_levels(lint_table: dict[str, Any]) -> dict[str, FindingLevel]:
     """Parse `[lint.levels]`: rule ID -> "error" | "advice"."""
-    levels: dict[str, str] = {}
+    expected = f"Expected one of: {', '.join(sorted(VALID_LEVELS))}."
+    levels: dict[str, FindingLevel] = {}
+    raw_keys: dict[str, str] = {}
     for raw_rule, raw_level in _expect_table(lint_table, "levels", "lint.levels").items():
         rule_id = raw_rule.strip().upper()
         if not rule_id:
             raise ConfigError("[lint.levels] keys in structure.toml must be non-empty rule IDs.")
-        level = _expect_str(raw_level, f"[lint.levels].{rule_id}")
-        if level not in VALID_LEVELS:
+        if rule_id in raw_keys:
             raise ConfigError(
-                f"Invalid [lint.levels].{rule_id} '{level}' in structure.toml. "
-                f"Expected one of: {', '.join(sorted(VALID_LEVELS))}."
+                f"[lint.levels] keys '{raw_keys[rule_id]}' and '{raw_rule}' in structure.toml "
+                f"name the same rule ID {rule_id}. Keep one of them."
             )
-        levels[rule_id] = level
+        raw_keys[rule_id] = raw_rule
+        if not isinstance(raw_level, str):
+            raise ConfigError(
+                f"[lint.levels].{rule_id} in structure.toml must be a string. {expected}"
+            )
+        if raw_level == LEVEL_ERROR:
+            levels[rule_id] = LEVEL_ERROR
+        elif raw_level == LEVEL_ADVICE:
+            levels[rule_id] = LEVEL_ADVICE
+        else:
+            raise ConfigError(
+                f"Invalid [lint.levels].{rule_id} '{raw_level}' in structure.toml. {expected}"
+            )
     return levels
 
 

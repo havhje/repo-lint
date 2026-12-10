@@ -84,6 +84,23 @@ def _resolve_root(root: Path) -> Path:
     return resolved
 
 
+def level_config_warnings(spec: StructureSpec | None) -> list[str]:
+    """Return one warning naming every `[lint.levels]` rule ID this version does not know.
+
+    Unknown IDs are ignored, not rejected, so a `structure.toml` written for a newer
+    repo-lint keeps working on an older install.
+    """
+    if spec is None:
+        return []
+    unknown = sorted(rule_id for rule_id in spec.levels if rule_id not in RULE_CHECKS)
+    if not unknown:
+        return []
+    return [
+        f"[lint.levels] in structure.toml names unknown rule ID(s) {', '.join(unknown)}; "
+        f"these entries are ignored. Valid rules: {', '.join(ALL_RULES)}."
+    ]
+
+
 def apply_finding_levels(
     diagnostics: Sequence[Diagnostic],
     spec: StructureSpec | None,
@@ -92,17 +109,11 @@ def apply_finding_levels(
 
     A finding starts at the level its rule declared (`Diagnostic.level`). `[lint.levels]`
     overrides that per rule ID, in either direction. `[lint].show_advice = false` then
-    removes every finding that is still advice.
+    removes every finding that is still advice. `[lint.levels]` entries for rule IDs this
+    version does not know are ignored; `level_config_warnings` reports them.
     """
     if spec is None:
         return list(diagnostics)
-
-    unknown = sorted(rule_id for rule_id in spec.levels if rule_id not in RULE_CHECKS)
-    if unknown:
-        raise ConfigError(
-            f"Unknown rule ID(s) in [lint.levels] in structure.toml: {', '.join(unknown)}. "
-            f"Valid rules: {', '.join(ALL_RULES)}."
-        )
 
     resolved: list[Diagnostic] = []
     for diag in diagnostics:
@@ -192,6 +203,7 @@ def run_lint(
         counts=counts,
         ruff_diff=ruff_diff,
         ty_diff=ty_diff,
+        warnings=tuple(level_config_warnings(spec)),
     )
 
 
@@ -228,22 +240,25 @@ def format_human(result: LintResult) -> str:
 
     errors = result.errors
     advice = result.advice
-    advice_suffix = f", {len(advice)} advice" if advice else ""
 
     lines: list[str] = []
+    if advice:
+        lines.append(f"repo-lint ({result.mode}): {len(errors)} error(s), {len(advice)} advice")
+    elif errors:
+        lines.append(f"repo-lint ({result.mode}): {len(errors)} finding(s)")
+    else:
+        lines.append(f"repo-lint ({result.mode}): 0 rule finding(s)")
+
     if errors:
-        lines.append(f"repo-lint ({result.mode}): {len(errors)} finding(s){advice_suffix}")
         lines.append("")
         lines.extend(_format_rule_groups(result, errors))
 
+        error_counts = result.error_counts
+        advice_counts = result.advice_counts
         lines.append("Summary by rule:")
         for rule_id in result.rules:
-            error_count = sum(1 for diag in errors if diag.rule == rule_id)
-            advice_count = sum(1 for diag in advice if diag.rule == rule_id)
-            advice_note = f" (+{advice_count} advice)" if advice_count else ""
-            lines.append(f"  {rule_id}: {error_count}{advice_note}")
-    else:
-        lines.append(f"repo-lint ({result.mode}): 0 rule finding(s){advice_suffix}")
+            advice_note = f" (+{advice_counts[rule_id]} advice)" if advice_counts[rule_id] else ""
+            lines.append(f"  {rule_id}: {error_counts[rule_id]}{advice_note}")
 
     if result.ruff_diff is not None and result.ruff_diff.output:
         if lines:

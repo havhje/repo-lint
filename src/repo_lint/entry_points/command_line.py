@@ -142,6 +142,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             check_ty_diff=args.check_ty_diff,
         )
 
+        for warning in result.warnings:
+            print(f"Warning: {warning}", file=sys.stderr)
+
         if args.as_json:
             print(format_json(result))
         else:

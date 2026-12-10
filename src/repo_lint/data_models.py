@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import Final, Literal
 
 
 class RepoLintError(Exception):
@@ -22,8 +23,9 @@ DEFAULT_BANNED_NAMES: frozenset[str] = frozenset({
 })
 
 
-LEVEL_ERROR = "error"
-LEVEL_ADVICE = "advice"
+FindingLevel = Literal["error", "advice"]
+LEVEL_ERROR: Final = "error"
+LEVEL_ADVICE: Final = "advice"
 VALID_LEVELS: frozenset[str] = frozenset({LEVEL_ERROR, LEVEL_ADVICE})
 
 
@@ -41,7 +43,14 @@ class Diagnostic:
     line: int
     message: str
     fix: str
-    level: str = LEVEL_ERROR
+    level: FindingLevel = LEVEL_ERROR
+
+    def __post_init__(self) -> None:
+        if self.level not in VALID_LEVELS:
+            raise ValueError(
+                f"Invalid Diagnostic level '{self.level}' for {self.rule} at "
+                f"{self.path}:{self.line}. Expected one of: {', '.join(sorted(VALID_LEVELS))}."
+            )
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -98,7 +107,7 @@ class StructureSpec:
     ruff_paths: tuple[str, ...] | None = None
     ruff_extend_select: tuple[str, ...] = ()
     ty_paths: tuple[str, ...] | None = None
-    levels: dict[str, str] = field(default_factory=dict)
+    levels: dict[str, FindingLevel] = field(default_factory=dict)
     show_advice: bool = True
     code_case: str = "snake_case"
     docs_case: str | None = None
@@ -160,6 +169,7 @@ class LintResult:
     counts: dict[str, int]
     ruff_diff: ToolDiffResult | None = None
     ty_diff: ToolDiffResult | None = None
+    warnings: tuple[str, ...] = ()
 
     @property
     def errors(self) -> tuple[Diagnostic, ...]:
@@ -170,6 +180,22 @@ class LintResult:
     def advice(self) -> tuple[Diagnostic, ...]:
         """Diagnostics that are reported without failing the run."""
         return tuple(d for d in self.diagnostics if d.level == LEVEL_ADVICE)
+
+    def _counts_by_rule(self, diagnostics: tuple[Diagnostic, ...]) -> dict[str, int]:
+        return {
+            rule_id: sum(1 for diag in diagnostics if diag.rule == rule_id)
+            for rule_id in self.rules
+        }
+
+    @property
+    def error_counts(self) -> dict[str, int]:
+        """Error diagnostics per selected rule."""
+        return self._counts_by_rule(self.errors)
+
+    @property
+    def advice_counts(self) -> dict[str, int]:
+        """Advice diagnostics per selected rule."""
+        return self._counts_by_rule(self.advice)
 
     @property
     def has_errors(self) -> bool:
@@ -191,6 +217,8 @@ class LintResult:
             "root": str(self.root),
             "rules": list(self.rules),
             "total": len(self.diagnostics),
+            "error_total": len(self.errors),
+            "advice_total": len(self.advice),
             "counts": dict(self.counts),
             "diagnostics": [d.to_dict() for d in self.diagnostics],
         }
