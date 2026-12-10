@@ -137,7 +137,7 @@ The JSON map is a subset of the text map: it does not yet carry defaults, facets
 | `RL004` | Python comment hygiene | Tokenizes Python comments (`tokenize.COMMENT`, ignoring strings/docstrings) and flags decorative `# ----`/`# ====`/`# ####` banners, bare `# noqa` without explicit rule codes, bare `# type: ignore` / `# ty: ignore` without an error code (the fix names `# type: ignore[code]` / `# ty: ignore[code]`), and untracked `# HACK`/`# FIXME`/`# TEMPORARY` comments lacking `#<num>` or a URL. It also flags a PEP 723 `# /// script` block in a Python file under a source root (`[lint].source_paths`, by default `src` and `packages/*/src`, plus `<package root>/src` for each `[layout].package_roots` entry): a package takes its dependencies from `pyproject.toml`, so the fix is to remove the block and declare them in the nearest `pyproject.toml`; standalone scripts outside the source roots are left alone. Finally it reports **commented-out code** at level `advice`: a full-line comment, or a run of consecutive full-line comments, whose text parses as Python statements (imports, assignments, calls, `return`/`raise`/`del`/`assert`, and compound statements such as `def`, `if`, `for`). Prose that happens to parse is not reported: single words and names, a few plain words (`return early`), `Note: text` annotations, `Word (text)`, `TODO(name)`, and bullets. Shebangs, encoding lines, tool pragmas (`# type:`, `# ty:`, `# noqa`, `# fmt:`, `# pylint:`, `# isort:`, `# pragma:` and similar) and PEP 723 `# /// <type>` blocks are never read as code. One finding covers a whole block; under `--diff` it is reported when any of its lines changed. |
 | `RL005` | One-way imports between units | Checks AST `import` / `from ... import` statements (including relative imports) between workspace packages (`packages/*/src`) or single-package units (`src/<pkg>/<unit>`, a subpackage or a top-level module). Always reports import loops between units, even without `[layers]` (disable with `[layers].detect_cycles = false`): a simple circle is one finding in arrow form (`alpha -> beta -> alpha`), and units whose loops share a unit or an import are one group finding that lists the members and up to six imports between them, then `and N more`. With `[layers.order]`, rejects upward or cross-layer imports; with `[layers].require_all_units = true`, every unit must be listed in the order. With `[layers].public_only = true`, an import from one unit into another must go through the unit itself (`import pkg.unit`, `from pkg import unit`, `from pkg.unit import name`); reaching an inner module is a finding, see [Public interface of a unit](#public-interface-of-a-unit). Inside a unit, two more checks apply, see [Imports inside a unit](#imports-inside-a-unit): import loops between the modules and sub-packages of one folder are reported (off with `[layers].detect_cycles = false`), and with `[layers.inside."<unit>".order]` a unit's direct children may import only lower-numbered siblings. `repo-lint --map` prints the order top to bottom, with each inner order under its unit. |
 | `RL006` | No runtime `sys.path` mutation | Parses AST across source roots and forbids mutating calls (`append`, `insert`, `extend`, `remove`, `pop`, `clear`, `reverse`, `sort`) or assignments/deletions targeting `sys.path` (including `import sys as ...` and `from sys import path as ...`). |
-| `RL007` | Deterministic naming guardrails | Bans **junk-drawer names** (`utils`, `helpers`, `common`, `misc`, `shared`, `stuff`, `temp`, `tmp`, `old`, `new`, `v2`, `v3`, `final`, `backup`, `copy`) in code roots, enforces `[naming].code_case` (`snake_case` by default), optional `[naming].docs_case` under `docs/` and `skills/`, optional minimum word counts for code file and directory names (`min_words_file`, `min_words_dir`; words are split on `_` and `-`), and per-directory `file_pattern` / `subdir_pattern` regexes. |
+| `RL007` | Deterministic naming guardrails | Bans **junk-drawer names** (`utils`, `helpers`, `common`, `misc`, `shared`, `stuff`, `temp`, `tmp`, `old`, `new`, `v2`, `v3`, `final`, `backup`, `copy`) in code names across the **naming scope** (every top-level folder by default, `[naming].paths`), enforces `[naming].code_case` (`snake_case` by default), optional `[naming].docs_case` under `docs/` and `skills/`, optional minimum word counts for code file and directory names (`min_words_file`, `min_words_dir`; words are split on `_` and `-`), and per-directory `file_pattern` / `subdir_pattern` regexes. A folder can follow another case or be marked as not code with a **naming exception** on `[dirs."<path>"]`. See [Naming scope and exceptions](#naming-scope-and-exceptions-rl007). |
 | `RL008` | Pass-through modules | Reports a Python module under the source roots (`[lint].source_paths`) that adds a layer to trace and no behaviour: either its body holds only re-exporting imports (`from x import name`, or `import x` handed on through `__all__` or `name = x.name`) and `__all__`, or every function in it is a single statement that returns or calls one imported function with the same arguments, unchanged. The finding names the module, the module(s) it forwards to, and the fix: import from the target directly and delete the module, or give it real behaviour. See [Pass-through modules](#pass-through-modules-rl008) for what is not reported and the allow list. |
 
 ### Finding levels
@@ -223,6 +223,14 @@ min_files = 1                  # overrides [defaults].min_files_per_code_dir
 file_pattern = "^[a-z][a-z0-9_]*_adapter\\.py$"
 subdir_pattern = "^[a-z][a-z0-9_]*$"
 
+[dirs."scripts"]
+purpose = "Scripts run by path, never imported."
+code_case = "kebab-case"       # RL007: case for the names inside this folder (its subtree)
+
+[dirs."src/my_pkg/project_template"]
+purpose = "Folder tree copied out to users; data, not importable code."
+naming = false                 # RL007: no naming checks for the names inside this folder
+
 # Root and multi-package layout hygiene (RL002); <package root>/src is also a source root for RL004
 [layout]
 allow_root_files = ["manage.py"]
@@ -233,7 +241,7 @@ package_roots = ["packages/*"]
 exclude = [".scratch", "dist", "build", "docs/archive"]
 respect_gitignore = true                   # skip untracked .gitignore paths automatically
 include_dot_dirs = [".config"]             # dot-folder names (globs ok) that rules may enter
-source_paths = ["src", "packages/*/src"]   # used by RL004 (PEP 723 blocks), RL006, RL007, RL008
+source_paths = ["src", "packages/*/src"]   # used by RL004 (PEP 723 blocks), RL006, RL008
 ruff_paths = ["src", "tests"]              # used by --check-ruff-diff
 ruff_extend_select = ["I", "UP"]           # layered via --extend-select
 ty_paths = ["src"]                         # used by --check-ty-diff
@@ -249,6 +257,7 @@ allow = ["src/my_pkg/compat_shim.py", "src/my_pkg/legacy_api"]
 
 # Naming rules (RL007)
 [naming]
+paths = ["*"]                  # naming scope; "*" (the default) = every top-level folder
 code_case = "snake_case"       # "snake_case" | "kebab-case" | "none" | "any"
 docs_case = "kebab-case"       # optional: "kebab-case" | "snake_case" | "none" | "any"
 ban_generic_names = true
@@ -294,6 +303,57 @@ require_all_units = true       # every module and sub-package of the unit must b
 report_store = 0
 report_builder = 1
 ```
+
+### Naming scope and exceptions (`RL007`)
+
+> [!IMPORTANT]
+> **Behaviour change after `v0.2.0`:** `RL007` now checks code names in every top-level folder by default, not only in the source roots (`[lint].source_paths`). A repository that runs the latest `repo-lint` can get new `RL007` findings in folders such as `scripts/` or `tools/`. To go back to the old scope, set `[naming].paths` to the source roots:
+>
+> ```toml
+> [naming]
+> paths = ["src", "packages/*/src"]   # or the list in your [lint].source_paths
+> ```
+
+The **naming scope** is the set of folders `RL007` judges code names in. It is `[naming].paths`, a list of folders relative to the repository root; glob patterns are allowed. The default, `["*"]`, is every top-level folder, so a new top-level folder is covered without changing `structure.toml`. `[naming].paths` only scopes the code-name checks of `RL007`; `RL004` (PEP 723 blocks), `RL006` and `RL008` keep using `[lint].source_paths`.
+
+What `RL007` judges inside the naming scope:
+
+| Where | Folder names | File names |
+|---|---|---|
+| Under a source root (`[lint].source_paths`, by default `src` and `packages/*/src`) | Every folder: junk-drawer ban, `code_case`, `min_words_dir` | Every file: junk-drawer ban on the stem. `.py` files also: `code_case`, `min_words_file` |
+| Elsewhere | Only folders with a code file somewhere below them: junk-drawer ban, `code_case`, `min_words_dir` | Only code files (an extension in `[defaults].code_extensions`): junk-drawer ban on the stem. `.py` files also: `code_case`, `min_words_file` |
+
+- Outside the source roots, resource files (`config/backup.yaml`, `templates/cover-page.md`) and folders that hold no code are left alone.
+- The names of the top-level folders themselves are not judged; `[roots].allowed` and `RL001` govern them.
+- The top-level `docs/` and `skills/` are documentation trees: their names follow `[naming].docs_case`, never the code case. Folders named `tests`, `docs`, `data`, `references` or `assets` are skipped at any depth, as before.
+- Root-level files are `RL002`'s business and are not judged here.
+- `[lint].exclude`, `[roots].ignore`, `.gitignore`, dot-folders and the built-in skip folders are left out as for every rule. `[lint].include_dot_dirs` opens a dot-folder: what is inside it is judged, not its own name.
+- `"*"` matches every top-level folder, also one that is not in `[roots].allowed` (`RL001` reports that). `paths = []` turns the code-name checks off; `docs_case` and `file_pattern` / `subdir_pattern` still run.
+- An entry must be a folder inside the repository: an empty entry, `"."`, an absolute path or a path with `..` exits `2`. Use `"*"` for every top-level folder.
+
+**Naming exceptions.** Two keys on `[dirs."<path>"]` change `RL007` for the names inside one folder and its whole subtree:
+
+| Key | Type | Effect |
+|---|---|---|
+| `code_case` | `"snake_case"`, `"kebab-case"`, `"none"` or `"any"` | Replaces `[naming].code_case` for the names inside the folder. The junk-drawer ban, the word counts and `file_pattern` / `subdir_pattern` still apply. |
+| `naming` | boolean | `false` marks the folder as not code (a template tree copied out to users, fixtures): no `RL007` finding for any name inside it, including `docs_case` and `file_pattern` / `subdir_pattern`, and its files do not count as code for the folders above it. Every other rule still sees the folder. |
+
+```toml
+[dirs."scripts"]
+purpose = "Scripts run by path, never imported."
+code_case = "kebab-case"   # my-script.py is fine here; utils.py is still a junk-drawer name
+
+[dirs."src/my_pkg/project_template"]
+purpose = "Folder tree copied out to users; data, not importable code."
+naming = false
+```
+
+- An exception covers the folder's subtree; the nearest folder that sets the key wins, so `[dirs."scripts/plugin_host"] code_case = "snake_case"` puts a part of `scripts/` back on `snake_case`, and `naming = true` deeper down turns the checks back on.
+- The folder's own name is judged by the folder above it.
+- `naming = false` together with `code_case`, `file_pattern` or `subdir_pattern` on the same entry exits `2`: those would never apply. An invalid `code_case` value or a `naming` that is not a boolean exits `2` too.
+- `code_case` does not change `docs_case`: names under `docs/` and `skills/` follow `docs_case`.
+- `repo-lint --map` (also `--short`) shows the exceptions on the folder's line, `[code_case=kebab-case]` and `[naming=false]`; `--map --json` adds `"code_case"` and `"naming"` to that folder's entry. The full map also prints `Naming paths (RL007): ...` when `[naming].paths` is not the default.
+- `--diff`, `repo-lint-hook` and the session-start hook use the same scope and exceptions as `--all`; under `--diff` a file name is reported when the file is new or changed, and a folder name when a file under the folder is.
 
 ### Pass-through modules (`RL008`)
 

@@ -22,6 +22,8 @@ DEFAULT_BANNED_NAMES: frozenset[str] = frozenset({
     "stuff", "temp", "tmp", "old", "new", "v2", "v3", "final", "backup", "copy",
 })
 
+DEFAULT_NAMING_PATHS: tuple[str, ...] = ("*",)
+
 
 FindingLevel = Literal["error", "advice"]
 LEVEL_ERROR: Final = "error"
@@ -79,6 +81,8 @@ class DirSpec:
     min_files: int | None = None
     file_pattern: str | None = None
     subdir_pattern: str | None = None
+    code_case: str | None = None
+    naming: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -134,6 +138,7 @@ class StructureSpec:
     show_advice: bool = True
     code_case: str = "snake_case"
     docs_case: str | None = None
+    naming_paths: tuple[str, ...] = DEFAULT_NAMING_PATHS
     ban_generic_names: bool = True
     banned_names: frozenset[str] | None = None
     allow_names: frozenset[str] = frozenset()

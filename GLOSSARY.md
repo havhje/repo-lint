@@ -24,6 +24,14 @@ _Avoid_: File limit, max modules.
 A vague, non-domain file stem or directory name (such as `utils`, `helpers`, `common`, `misc`, `shared`, `temp`, `v2`, `final`, `backup`) that hides a module's actual responsibility.
 _Avoid_: Bad name, generic file.
 
+**Naming scope**:
+The folders `RL007` judges code names in: `[naming].paths` in `structure.toml`, by default `["*"]`, every top-level folder. Under a source root (`[lint].source_paths`) every name counts as a code name; elsewhere only code files (`[defaults].code_extensions`) and the folders that hold them do. `RL004`, `RL006` and `RL008` do not use it.
+_Avoid_: Code roots, naming roots.
+
+**Naming exception**:
+A per-folder change to `RL007` on `[dirs."<path>"]` for the names inside that folder and its subtree: `code_case` sets another case, `naming = false` marks the folder as not code. The nearest folder that sets the key wins; `repo-lint --map` shows it.
+_Avoid_: Naming override, naming ignore.
+
 **Layer boundary**:
 A declarative import constraint in `[layers]` specifying which sibling packages or subpackages a module is permitted to import, preventing circular or upward dependencies.
 _Avoid_: Import whitelist.

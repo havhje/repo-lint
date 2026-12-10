@@ -102,6 +102,7 @@ def test_rl007_code_case_modes_and_source_paths_exclusions(tmp_path: Path) -> No
         source_paths = ["custom_src"]
 
         [naming]
+        paths = ["custom_src"]
         code_case = "kebab-case"
         ban_generic_names = false
         """,
@@ -115,7 +116,7 @@ def test_rl007_code_case_modes_and_source_paths_exclusions(tmp_path: Path) -> No
     (custom / "legacy_drop").mkdir()
     (custom / "legacy_drop" / "ignored_bad.py").write_text("x = 1\n", encoding="utf-8")
 
-    # Ignored top-level root and non-source_path src/ are skipped
+    # Ignored top-level root and src/ outside [naming].paths are skipped
     (tmp_path / "src" / "NotScanned.py").parent.mkdir(parents=True)
     (tmp_path / "src" / "NotScanned.py").write_text("x = 1\n", encoding="utf-8")
     (tmp_path / "ignored_root").mkdir()
