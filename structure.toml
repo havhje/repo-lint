@@ -40,7 +40,7 @@ purpose = "The individual rule implementations and rule registry for RL001 throu
 file_pattern = "^[a-z0-9]+(_[a-z0-9]+)+_rule\\.py$"
 
 [dirs."src/repo_lint/repo_config"]
-purpose = "Reading a repository's configuration: structure.toml parsing, the structure map, and path exclusions."
+purpose = "Reading a repository's configuration: structure.toml parsing, the structure map, path exclusions, and unit export lists."
 
 [dirs."src/repo_lint/starter_repo"]
 purpose = "Side branch: creating a new repository: the starter scaffold and its bundled template profiles."
@@ -65,6 +65,7 @@ min_words_dir = 2
 [layers]
 package = "repo_lint"
 require_all_units = true
+public_only = true
 
 [layers.order]
 data_models = 0

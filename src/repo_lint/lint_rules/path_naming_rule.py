@@ -4,11 +4,7 @@ import re
 from pathlib import Path
 
 from repo_lint.data_models import DEFAULT_BANNED_NAMES, Diagnostic, StructureSpec
-from repo_lint.repo_config.path_exclusions import (
-    is_excluded,
-    is_skipped_dir_name,
-    normalize_rel_path,
-)
+from repo_lint.repo_config import is_excluded, is_skipped_dir_name, normalize_rel_path
 
 CODE_CASE_PATTERNS: dict[str, re.Pattern[str]] = {
     "snake_case": re.compile(r"^[a-z][a-z0-9_]*$"),

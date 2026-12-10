@@ -12,11 +12,12 @@ from repo_lint.data_models import (
     UnitImportEdge,
     UnitImportGraph,
 )
-from repo_lint.repo_config.path_exclusions import (
-    is_excluded,
-    is_skipped_dir_name,
-    normalize_rel_path,
+from repo_lint.lint_rules.public_interface_rule import (
+    UnitImports,
+    check_public_interface,
+    count_unit_public_names,
 )
+from repo_lint.repo_config import is_excluded, is_skipped_dir_name, normalize_rel_path
 
 
 @dataclass(frozen=True)
@@ -381,8 +382,10 @@ def build_unit_import_graph(root: Path, spec: StructureSpec) -> UnitImportGraph:
         edge_key = (source_file.unit, target_unit)
         counts[edge_key] = counts.get(edge_key, 0) + 1
 
+    units = sorted({source_file.unit for source_file in unit_files})
     return UnitImportGraph(
-        units=tuple(sorted({source_file.unit for source_file in unit_files})),
+        units=tuple(units),
+        public_names=count_unit_public_names(root, units, pkg_name, layers),
         edges=tuple(
             UnitImportEdge(source=source, target=target, count=count)
             for (source, target), count in sorted(counts.items())
@@ -430,6 +433,21 @@ def _check_import_cycles(
         )
         del graph[cycle[0]][cycle[1]]
     return diagnostics
+
+
+def _check_public_only(
+    root: Path, unit_files: list[_SourceUnitFile], pkg_name: str | None, layers: LayerSpec
+) -> list[Diagnostic]:
+    sources = [
+        UnitImports(
+            rel_path=source_file.rel_path,
+            unit=source_file.unit,
+            pkg_parts=source_file.pkg_parts,
+            import_nodes=_parse_import_nodes(source_file),
+        )
+        for source_file in unit_files
+    ]
+    return check_public_interface(root, sources, pkg_name, layers)
 
 
 def check_rl005(root: Path, spec: StructureSpec | None) -> list[Diagnostic]:
@@ -500,5 +518,8 @@ def check_rl005(root: Path, spec: StructureSpec | None) -> list[Diagnostic]:
                         ),
                     )
                 )
+
+    if layers.public_only:
+        diagnostics.extend(_check_public_only(root, unit_files, pkg_name, layers))
 
     return diagnostics

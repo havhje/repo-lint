@@ -284,6 +284,21 @@ def _parse_layers(layers_table: dict[str, Any]) -> LayerSpec:
     if "module_map" in layers_table:
         module_map = _expect_str_dict(layers_table["module_map"], "[layers.module_map]")
 
+    public_only = (
+        _expect_bool(layers_table["public_only"], "[layers].public_only")
+        if "public_only" in layers_table
+        else False
+    )
+    public: dict[str, frozenset[str]] = {}
+    if "public" in layers_table:
+        raw_public = _expect_table(layers_table, "public", "layers.public")
+        for unit, inner_modules in raw_public.items():
+            if not isinstance(unit, str) or not unit:
+                raise ConfigError(
+                    "[layers.public] keys in structure.toml must be non-empty strings."
+                )
+            public[unit] = frozenset(_expect_str_list(inner_modules, f"[layers.public].{unit}"))
+
     return LayerSpec(
         order=order,
         allow=allow,
@@ -292,6 +307,8 @@ def _parse_layers(layers_table: dict[str, Any]) -> LayerSpec:
         allow_same_layer=allow_same_layer,
         require_all_units=require_all_units,
         detect_cycles=detect_cycles,
+        public_only=public_only,
+        public=public,
     )
 
 

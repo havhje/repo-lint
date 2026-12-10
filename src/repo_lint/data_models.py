@@ -82,6 +82,8 @@ class LayerSpec:
     allow_same_layer: bool = False
     require_all_units: bool = False
     detect_cycles: bool = True
+    public_only: bool = False
+    public: dict[str, frozenset[str]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -242,7 +244,12 @@ class UnitImportEdge:
 
 @dataclass(frozen=True)
 class UnitImportGraph:
-    """The units RL005 sees and the imports between them, both in sorted order."""
+    """The units RL005 sees and the imports between them, both in sorted order.
+
+    `public_names` holds the number of names in `__all__` for each unit that has a
+    readable one; a unit without one is absent.
+    """
 
     units: tuple[str, ...] = ()
     edges: tuple[UnitImportEdge, ...] = ()
+    public_names: dict[str, int] = field(default_factory=dict, hash=False)

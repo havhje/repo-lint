@@ -48,14 +48,22 @@ def _unit_purpose(unit: str, spec: StructureSpec) -> str:
     return ""
 
 
-def _format_import_chain(spec: StructureSpec) -> list[str]:
+def _public_names_note(unit: str, graph: UnitImportGraph | None) -> str:
+    count = graph.public_names.get(unit) if graph is not None else None
+    if count is None:
+        return ""
+    return f" ({count} public name{'' if count == 1 else 's'})"
+
+
+def _format_import_chain(spec: StructureSpec, graph: UnitImportGraph | None = None) -> list[str]:
     if spec.layers is None or not spec.layers.order:
         return []
     lines = ["", "Import chain ([layers.order]; a unit may import only units listed below it):"]
     ranked = sorted(spec.layers.order.items(), key=lambda item: (-item[1], item[0]))
     for unit, rank in ranked:
         purpose = _unit_purpose(unit, spec)
-        lines.append(f"  {rank}  {unit}" + (f" \u2014 {purpose}" if purpose else ""))
+        label = unit + _public_names_note(unit, graph)
+        lines.append(f"  {rank}  {label}" + (f" \u2014 {purpose}" if purpose else ""))
     return lines
 
 
@@ -128,7 +136,7 @@ def _format_unit_imports(
         uses = [f"{edge.target} ({edge.count})" for edge in graph.edges if edge.source == unit]
         used_by = [f"{edge.source} ({edge.count})" for edge in graph.edges if edge.target == unit]
         marks = ("" if used_by else " [no importers]") + ("" if uses else " [imports nothing]")
-        lines.append(f"  {unit}{marks}")
+        lines.append(f"  {unit}{_public_names_note(unit, graph)}{marks}")
         if uses or not short:
             lines.append(f"    uses: {', '.join(uses) or '(none)'}")
         if used_by or not short:
@@ -144,7 +152,8 @@ def format_structure_map(
 ) -> str:
     """Render `StructureSpec` as a human-readable repository structure map.
 
-    With `graph`, each unit also gets a `uses` / `used by` line. `short` keeps only the
+    With `graph`, each unit also gets a `uses` / `used by` line, and its number of public
+    names when it defines `__all__`. `short` keeps only the
     tree with purposes and those unit lines, and leaves out a line that would say `(none)`.
     """
     unit_lines = _format_unit_imports(spec, graph, short=short) if graph is not None else []
@@ -179,7 +188,7 @@ def format_structure_map(
         lines.append("")
     lines.extend(tree_lines)
 
-    lines.extend(_format_import_chain(spec))
+    lines.extend(_format_import_chain(spec, graph))
     if unit_lines:
         lines.extend(["", *unit_lines])
     return "\n".join(lines)
@@ -206,6 +215,7 @@ def structure_map_to_dict(spec: StructureSpec, graph: UnitImportGraph) -> dict[s
                 {
                     "unit": unit,
                     "purpose": _unit_purpose(unit, spec),
+                    "public_names": graph.public_names.get(unit),
                     "uses": [e.target for e in graph.edges if e.source == unit],
                     "used_by": [e.source for e in graph.edges if e.target == unit],
                 }

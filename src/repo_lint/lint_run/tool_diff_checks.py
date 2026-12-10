@@ -13,7 +13,7 @@ from repo_lint.data_models import (
     StructureSpec,
     ToolDiffResult,
 )
-from repo_lint.repo_config.path_exclusions import is_excluded, normalize_rel_path
+from repo_lint.repo_config import is_excluded, normalize_rel_path
 
 DEFAULT_RUFF_PATHS: tuple[str, ...] = ("src", "tests", "tools", "packages")
 DEFAULT_TY_PATHS: tuple[str, ...] = ("src", "packages/*/src")

@@ -11,9 +11,8 @@ from repo_lint.data_models import (
     StructureSpec,
     ToolExecutionError,
 )
-from repo_lint.lint_rules import LINE_SCOPED_RULES
-from repo_lint.lint_rules.directory_purpose_rule import FLATNESS_EXEMPT_SEGMENTS
-from repo_lint.repo_config.path_exclusions import is_excluded, normalize_rel_path
+from repo_lint.lint_rules import FLATNESS_EXEMPT_SEGMENTS, LINE_SCOPED_RULES
+from repo_lint.repo_config import is_excluded, normalize_rel_path
 
 _HUNK_HEADER_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 

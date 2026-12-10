@@ -28,6 +28,10 @@ _Avoid_: Bad name, generic file.
 A declarative import constraint in `[layers]` specifying which sibling packages or subpackages a module is permitted to import, preventing circular or upward dependencies.
 _Avoid_: Import whitelist.
 
+**Public interface**:
+The front door of a unit: the unit's own module (`__init__.py` of a subpackage, or the module itself for a top-level module unit) and the names it offers, which are those in its `__all__`, or without a readable `__all__` its top-level names that do not start with an underscore. With `[layers].public_only = true`, other units import only through it; inner modules listed in `[layers.public]` are deliberate exceptions.
+_Avoid_: API surface, facade.
+
 **Diagnostic**:
 A single actionable lint finding containing a stable Rule ID (`RL001`–`RL007`), repository-relative POSIX `path`, 1-based `line`, human explanation of what is wrong, the exact fix and target file, and a **finding level**.
 _Avoid_: Warning, lint error object.

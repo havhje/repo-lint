@@ -152,18 +152,21 @@ def test_map_json_has_units_and_edges_with_counts(
             {
                 "unit": "entry_points",
                 "purpose": "Ways in.",
+                "public_names": None,
                 "uses": ["core_logic", "data_models"],
                 "used_by": [],
             },
             {
                 "unit": "core_logic",
                 "purpose": "The work.",
+                "public_names": None,
                 "uses": ["data_models"],
                 "used_by": ["entry_points"],
             },
             {
                 "unit": "data_models",
                 "purpose": "",
+                "public_names": None,
                 "uses": [],
                 "used_by": ["core_logic", "entry_points"],
             },
@@ -208,7 +211,13 @@ def test_map_marks_a_unit_nothing_imports_and_that_imports_nothing(
     ]
 
     units = json.loads(_run_map(capsys, "--json", "--root", str(tmp_path)))["graph"]["units"]
-    assert units[-1] == {"unit": "lonely_unit", "purpose": "", "uses": [], "used_by": []}
+    assert units[-1] == {
+        "unit": "lonely_unit",
+        "purpose": "",
+        "public_names": None,
+        "uses": [],
+        "used_by": [],
+    }
 
 
 def test_map_derives_the_graph_without_layers(
