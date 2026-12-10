@@ -22,13 +22,13 @@ Requires Python 3.11 or newer. `repo-lint` has zero runtime dependencies outside
 Install globally with [`uv`](https://docs.astral.sh/uv/):
 
 ```bash
-uv tool install "git+https://github.com/havhje/repo-lint@v0.2.0"
+uv tool install "git+https://github.com/havhje/repo-lint"
 ```
 
 Or run on demand without installing via `uvx`:
 
 ```bash
-uvx --from "git+https://github.com/havhje/repo-lint@v0.2.0" repo-lint --all
+uvx --from "git+https://github.com/havhje/repo-lint" repo-lint --all
 ```
 
 ## CLI reference
@@ -611,7 +611,7 @@ Hook reference per harness: [Claude Code](https://code.claude.com/docs/en/hooks)
 
 ## CI workflow snippet
 
-Pin `repo-lint` in GitHub Actions via `uvx` without any repository secrets or cross-organization dependencies:
+Run `repo-lint` in GitHub Actions via `uvx` without any repository secrets or cross-organization dependencies. The snippet takes the latest version from `main` on every run; add `@<tag>` after the URL to pin a release:
 
 ```yaml
 name: CI
@@ -643,11 +643,11 @@ jobs:
       - name: Repo lint diff ratchet (PR)
         if: github.event_name == 'pull_request'
         run: >-
-          uvx --from "git+https://github.com/havhje/repo-lint@v0.2.0"
+          uvx --from "git+https://github.com/havhje/repo-lint"
           repo-lint --diff "origin/${{ github.base_ref }}" --check-ruff-diff --check-ty-diff
       - name: Repo lint full report (main)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: >-
-          uvx --from "git+https://github.com/havhje/repo-lint@v0.2.0"
+          uvx --from "git+https://github.com/havhje/repo-lint"
           repo-lint --all --report-only
 ```

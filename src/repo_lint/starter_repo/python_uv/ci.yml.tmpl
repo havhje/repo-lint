@@ -27,10 +27,10 @@ jobs:
       - name: Repo lint diff ratchet (PR)
         if: github.event_name == 'pull_request'
         run: >-
-          uvx --from "git+https://github.com/havhje/repo-lint@v0.2.0"
+          uvx --from "git+https://github.com/havhje/repo-lint"
           repo-lint --diff "origin/${{ github.base_ref }}" --check-ruff-diff --check-ty-diff
       - name: Repo lint full report (main)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: >-
-          uvx --from "git+https://github.com/havhje/repo-lint@v0.2.0"
+          uvx --from "git+https://github.com/havhje/repo-lint"
           repo-lint --all --report-only
