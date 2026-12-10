@@ -5,7 +5,16 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-from repo_lint.data_models import ConfigError, DirSpec, LayerSpec, StructureSpec
+from repo_lint.data_models import (
+    LEVEL_ADVICE,
+    LEVEL_ERROR,
+    VALID_LEVELS,
+    ConfigError,
+    DirSpec,
+    FindingLevel,
+    LayerSpec,
+    StructureSpec,
+)
 from repo_lint.repo_config.path_exclusions import (
     attach_gitignore_exclusions,
     is_excluded,
@@ -97,6 +106,36 @@ def _parse_include_dot_dirs(value: Any) -> tuple[str, ...]:
             )
         names.append(name)
     return tuple(names)
+
+
+def _parse_levels(lint_table: dict[str, Any]) -> dict[str, FindingLevel]:
+    """Parse `[lint.levels]`: rule ID -> "error" | "advice"."""
+    expected = f"Expected one of: {', '.join(sorted(VALID_LEVELS))}."
+    levels: dict[str, FindingLevel] = {}
+    raw_keys: dict[str, str] = {}
+    for raw_rule, raw_level in _expect_table(lint_table, "levels", "lint.levels").items():
+        rule_id = raw_rule.strip().upper()
+        if not rule_id:
+            raise ConfigError("[lint.levels] keys in structure.toml must be non-empty rule IDs.")
+        if rule_id in raw_keys:
+            raise ConfigError(
+                f"[lint.levels] keys '{raw_keys[rule_id]}' and '{raw_rule}' in structure.toml "
+                f"name the same rule ID {rule_id}. Keep one of them."
+            )
+        raw_keys[rule_id] = raw_rule
+        if not isinstance(raw_level, str):
+            raise ConfigError(
+                f"[lint.levels].{rule_id} in structure.toml must be a string. {expected}"
+            )
+        if raw_level == LEVEL_ERROR:
+            levels[rule_id] = LEVEL_ERROR
+        elif raw_level == LEVEL_ADVICE:
+            levels[rule_id] = LEVEL_ADVICE
+        else:
+            raise ConfigError(
+                f"Invalid [lint.levels].{rule_id} '{raw_level}' in structure.toml. {expected}"
+            )
+    return levels
 
 
 def _parse_dirs(dirs_table: dict[str, Any]) -> dict[str, DirSpec]:
@@ -358,6 +397,12 @@ def load_structure_spec(root: Path) -> StructureSpec | None:
         if "ty_paths" in lint_table
         else None
     )
+    levels = _parse_levels(lint_table)
+    show_advice = (
+        _expect_bool(lint_table["show_advice"], "[lint].show_advice")
+        if "show_advice" in lint_table
+        else True
+    )
 
     naming_table = _expect_table(raw, "naming", "naming")
     code_case = (
@@ -445,6 +490,8 @@ def load_structure_spec(root: Path) -> StructureSpec | None:
         ruff_paths=ruff_paths,
         ruff_extend_select=ruff_extend_select,
         ty_paths=ty_paths,
+        levels=levels,
+        show_advice=show_advice,
         code_case=code_case,
         docs_case=docs_case,
         ban_generic_names=ban_generic_names,

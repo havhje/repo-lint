@@ -368,3 +368,89 @@ def test_hook_reports_new_findings_only_under_included_dot_folders(tmp_path: Pat
     reason = json.loads(output)["reason"]
     assert "src/pkg/.config/settings_module.py" in reason
     assert ".local" not in reason
+
+
+ADVICE_LEVELS_TOML = STRUCTURE_TOML + '\n[lint.levels]\nRL007 = "advice"\n'
+
+
+def _advice_repo(tmp_path: Path) -> Path:
+    return _make_repo(
+        tmp_path,
+        {
+            "structure.toml": ADVICE_LEVELS_TOML,
+            "src/pkg/__init__.py": "",
+            "src/pkg/core.py": "VALUE = 1\n",
+        },
+    )
+
+
+@pytest.mark.parametrize("harness", JSON_HARNESSES)
+def test_json_harness_is_silent_when_new_findings_are_advice_only(
+    tmp_path: Path, harness: str
+) -> None:
+    repo = _advice_repo(tmp_path)
+    _write(repo, "src/pkg/utils.py", "x = 1\n")
+
+    assert _run([harness, *LINT_ONLY], _stop_payload(harness, repo)) == (0, "")
+
+
+def test_pi_check_mode_is_silent_when_new_findings_are_advice_only(tmp_path: Path) -> None:
+    repo = _advice_repo(tmp_path)
+    _write(repo, "src/pkg/utils.py", "x = 1\n")
+
+    assert _run(["check", str(repo), *LINT_ONLY]) == (0, "")
+
+
+def test_hook_hands_back_errors_without_advice_by_default(tmp_path: Path) -> None:
+    repo = _advice_repo(tmp_path)
+    _write(repo, "src/pkg/utils.py", "x = 1\n")
+    _write(repo, "src/pkg/parser.py", "import os  # noqa\n")
+
+    code, output = _run(["check", str(repo), *LINT_ONLY])
+
+    assert code == 2
+    assert "RL004  src/pkg/parser.py:1" in output
+    assert "src/pkg/utils.py" not in output
+    assert "advice" not in output.lower()
+
+
+def test_hook_include_advice_flag_adds_advice_to_the_hand_back(tmp_path: Path) -> None:
+    repo = _advice_repo(tmp_path)
+    _write(repo, "src/pkg/utils.py", "x = 1\n")
+    _write(repo, "src/pkg/parser.py", "import os  # noqa\n")
+
+    code, output = _run(["check", str(repo), *LINT_ONLY, "--include-advice"])
+
+    assert code == 2
+    assert "RL004  src/pkg/parser.py:1" in output
+    assert "Advice (does not fail the run): 1 finding(s)" in output
+    assert "RL007  src/pkg/utils.py:1" in output
+
+
+def test_hook_include_advice_flag_hands_back_advice_only_runs(tmp_path: Path) -> None:
+    repo = _advice_repo(tmp_path)
+    _write(repo, "src/pkg/utils.py", "x = 1\n")
+
+    code, output = _run(["claude", *LINT_ONLY, "--include-advice"], _stop_payload("claude", repo))
+
+    assert code == 0
+    reason = json.loads(output)["reason"]
+    assert "RL007  src/pkg/utils.py:1" in reason
+    assert "advice only" in reason
+
+
+def test_hook_still_hands_back_errors_when_levels_names_an_unknown_rule(tmp_path: Path) -> None:
+    repo = _make_repo(
+        tmp_path,
+        {
+            "structure.toml": STRUCTURE_TOML + '\n[lint.levels]\nRL999 = "error"\n',
+            "src/pkg/__init__.py": "",
+            "src/pkg/core.py": "VALUE = 1\n",
+        },
+    )
+    _write(repo, "src/pkg/utils.py", "x = 1\n")
+
+    code, output = _run(["check", str(repo), *LINT_ONLY])
+
+    assert code == 2
+    assert "RL007  src/pkg/utils.py:1" in output

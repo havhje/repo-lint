@@ -51,7 +51,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--report-only",
         action="store_true",
-        help="Exit 0 even when findings exist (errors still exit 2).",
+        help="Exit 0 even when findings exist (operational errors still exit 2).",
     )
     parser.add_argument(
         "--rules",
@@ -142,12 +142,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             check_ty_diff=args.check_ty_diff,
         )
 
+        for warning in result.warnings:
+            print(f"Warning: {warning}", file=sys.stderr)
+
         if args.as_json:
             print(format_json(result))
         else:
             print(format_human(result))
 
-        if result.has_findings and not args.report_only:
+        if result.has_errors and not args.report_only:
             return 1
         return 0
     except RepoLintError as exc:

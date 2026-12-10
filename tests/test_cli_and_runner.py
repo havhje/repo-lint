@@ -78,6 +78,8 @@ def test_cli_all_and_json_end_to_end(tmp_path: Path) -> None:
         "root",
         "rules",
         "total",
+        "error_total",
+        "advice_total",
         "counts",
         "diagnostics",
     }
@@ -296,6 +298,8 @@ def test_report_only_vs_fail_on_findings_and_outputs(
         "root": str(tmp_path.resolve()),
         "rules": ["RL004", "RL001", "RL002"],
         "total": 3,
+        "error_total": 3,
+        "advice_total": 0,
         "counts": {"RL004": 2, "RL001": 1, "RL002": 0},
         "diagnostics": [
             {
@@ -304,6 +308,7 @@ def test_report_only_vs_fail_on_findings_and_outputs(
                 "line": 1,
                 "message": diag_a.message,
                 "fix": diag_a.fix,
+                "level": "error",
             },
             {
                 "rule": "RL004",
@@ -311,6 +316,7 @@ def test_report_only_vs_fail_on_findings_and_outputs(
                 "line": 3,
                 "message": diag_a2.message,
                 "fix": diag_a2.fix,
+                "level": "error",
             },
             {
                 "rule": "RL004",
@@ -318,6 +324,7 @@ def test_report_only_vs_fail_on_findings_and_outputs(
                 "line": 12,
                 "message": diag_b.message,
                 "fix": diag_b.fix,
+                "level": "error",
             },
         ],
     }
@@ -339,6 +346,7 @@ def test_diagnostic_and_result_serialization(tmp_path: Path) -> None:
         "line": 7,
         "message": expected_msg,
         "fix": expected_fix,
+        "level": "error",
     }
     with pytest.raises(AttributeError):
         diag.line = 99  # type: ignore[misc]
