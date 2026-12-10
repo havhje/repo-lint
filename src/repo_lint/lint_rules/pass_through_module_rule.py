@@ -4,13 +4,15 @@ import ast
 from pathlib import Path
 
 from repo_lint.data_models import LEVEL_ADVICE, Diagnostic, StructureSpec
-from repo_lint.lint_rules.sys_path_mutation_rule import (
+from repo_lint.repo_config import (
     iter_source_python_files,
+    normalize_rel_path,
     resolve_source_roots,
 )
-from repo_lint.repo_config import normalize_rel_path
 
 SKIPPED_FILE_NAMES: frozenset[str] = frozenset({"__init__.py", "conftest.py"})
+TYPING_MODULES: frozenset[str] = frozenset({"typing", "typing_extensions"})
+MAX_TARGETS_SHOWN = 3
 
 ModuleParts = tuple[str, ...]
 FunctionNode = ast.FunctionDef | ast.AsyncFunctionDef
@@ -69,14 +71,22 @@ def _is_type_checking_block(node: ast.stmt) -> bool:
     )
 
 
-def _is_dunder_all(node: ast.stmt) -> bool:
+def _dunder_all_names(node: ast.stmt) -> set[str] | None:
+    """Names a `__all__` statement lists, or None when the statement is something else."""
     if isinstance(node, ast.Assign):
         targets: list[ast.expr] = node.targets
     elif isinstance(node, (ast.AnnAssign, ast.AugAssign)):
         targets = [node.target]
     else:
-        return False
-    return all(isinstance(target, ast.Name) and target.id == "__all__" for target in targets)
+        return None
+    if not all(isinstance(target, ast.Name) and target.id == "__all__" for target in targets):
+        return None
+    names: set[str] = set()
+    if isinstance(node.value, (ast.List, ast.Tuple)):
+        for element in node.value.elts:
+            if isinstance(element, ast.Constant) and isinstance(element.value, str):
+                names.add(element.value)
+    return names
 
 
 def _dotted_chain(node: ast.expr) -> list[str] | None:
@@ -92,14 +102,16 @@ def _dotted_chain(node: ast.expr) -> list[str] | None:
     return names
 
 
-def _is_rebinding(node: ast.stmt, bindings: dict[str, ModuleParts]) -> bool:
-    """`name = imported.attr`: a re-export under another name."""
+def _rebound_name(node: ast.stmt, bindings: dict[str, ModuleParts]) -> str | None:
+    """For `name = imported.attr`, a re-export under another name, the imported root name."""
     if not isinstance(node, ast.Assign) or len(node.targets) != 1:
-        return False
+        return None
     if not isinstance(node.targets[0], ast.Name):
-        return False
+        return None
     chain = _dotted_chain(node.value)
-    return chain is not None and chain[0] in bindings
+    if chain is None or chain[0] not in bindings:
+        return None
+    return chain[0]
 
 
 def _is_docstring(node: ast.stmt) -> bool:
@@ -111,27 +123,45 @@ def _is_docstring(node: ast.stmt) -> bool:
 
 
 def _passes_arguments_unchanged(func: FunctionNode, call: ast.Call) -> bool:
-    """True when the call receives every parameter exactly once, as is and in order."""
+    """True when the call receives every parameter exactly once, as is and in its own place.
+
+    Positional arguments must be a prefix of the parameters in declared order, `*args`
+    comes last after every positional parameter, and a keyword carries the parameter of
+    the same name.
+    """
     args = func.args
     if args.defaults or any(default is not None for default in args.kw_defaults):
         return False
 
-    plain = [arg.arg for arg in (*args.posonlyargs, *args.args, *args.kwonlyargs)]
+    positional_params = [arg.arg for arg in (*args.posonlyargs, *args.args)]
+    plain = [*positional_params, *(arg.arg for arg in args.kwonlyargs)]
     vararg = args.vararg.arg if args.vararg else None
     kwarg = args.kwarg.arg if args.kwarg else None
 
+    call_args = list(call.args)
     passed: list[str] = []
+    last = call_args[-1] if call_args else None
+    star = last if isinstance(last, ast.Starred) else None
+    if star is not None:
+        call_args.pop()
+
     positional: list[str] = []
-    for value in call.args:
-        if isinstance(value, ast.Starred):
-            if not isinstance(value.value, ast.Name) or value.value.id != vararg:
-                return False
-            passed.append(value.value.id)
-        elif isinstance(value, ast.Name) and value.id in plain:
-            passed.append(value.id)
-            positional.append(value.id)
-        else:
+    for value in call_args:
+        if not isinstance(value, ast.Name):
             return False
+        positional.append(value.id)
+    if positional != plain[: len(positional)]:
+        return False
+    passed.extend(positional)
+
+    if star is not None:
+        starred = star.value
+        if not isinstance(starred, ast.Name) or starred.id != vararg:
+            return False
+        if positional != positional_params:
+            return False
+        passed.append(starred.id)
+
     for keyword in call.keywords:
         if not isinstance(keyword.value, ast.Name):
             return False
@@ -139,18 +169,16 @@ def _passes_arguments_unchanged(func: FunctionNode, call: ast.Call) -> bool:
         if keyword.arg is None:
             if name != kwarg:
                 return False
-        elif name not in plain:
+        elif keyword.arg != name or name not in plain:
             return False
         passed.append(name)
 
     expected = [*plain, *(name for name in (vararg, kwarg) if name)]
-    if sorted(passed) != sorted(expected):
-        return False
-    return positional == [name for name in plain if name in positional]
+    return sorted(passed) == sorted(expected)
 
 
-def _forward_target(func: FunctionNode, bindings: dict[str, ModuleParts]) -> ModuleParts | None:
-    """Module a function forwards to, or None when the function does anything else."""
+def _forwarded_callee(func: FunctionNode, bindings: dict[str, ModuleParts]) -> ModuleParts | None:
+    """Dotted callee a function forwards to, or None when the function does anything else."""
     if func.decorator_list:
         return None
     body = func.body[1:] if _is_docstring(func.body[0]) else func.body
@@ -172,60 +200,134 @@ def _forward_target(func: FunctionNode, bindings: dict[str, ModuleParts]) -> Mod
         return None
     if not _passes_arguments_unchanged(func, expr):
         return None
-
-    module = (*bindings[chain[0]], *chain[1:])[:-1]
-    return module or None
+    return (*bindings[chain[0]], *chain[1:])
 
 
-def _analyse_module(
-    tree: ast.Module, package: ModuleParts, root: Path, source_roots: list[Path]
+class _ModuleScan:
+    """One module's imports, and whether its body is a pass-through."""
+
+    def __init__(self, package: ModuleParts, root: Path, source_roots: list[Path]) -> None:
+        self.package = package
+        self.root = root
+        self.source_roots = source_roots
+        self.bindings: dict[str, ModuleParts] = {}
+        self.known_modules: set[ModuleParts] = set()
+        self.from_imports: list[tuple[int, ModuleParts]] = []
+        self.bare_imports: list[tuple[int, str, ModuleParts]] = []
+        self.re_exported_names: set[str] = set()
+        self.functions: list[FunctionNode] = []
+
+    def module_of(self, dotted: ModuleParts, limit: int) -> ModuleParts | None:
+        """Longest prefix of `dotted`, at most `limit` parts, that is a module."""
+        for length in range(min(limit, len(dotted)), 0, -1):
+            prefix = dotted[:length]
+            if prefix in self.known_modules:
+                return prefix
+            if _module_file(prefix, self.root, self.source_roots) is not None:
+                return prefix
+        return None
+
+    def _add_import(self, node: ast.Import) -> None:
+        for alias in node.names:
+            parts = tuple(alias.name.split("."))
+            for length in range(1, len(parts) + 1):
+                self.known_modules.add(parts[:length])
+            bound = alias.asname or parts[0]
+            self.bindings[bound] = parts if alias.asname else parts[:1]
+            self.bare_imports.append((node.lineno, bound, parts))
+
+    def _add_import_from(self, node: ast.ImportFrom) -> None:
+        if node.level == 0 and node.module == "__future__":
+            return
+        module = _absolute_module(node, self.package)
+        if module:
+            self.known_modules.add(module)
+        for alias in node.names:
+            if alias.name == "*":
+                self.from_imports.append((node.lineno, module))
+                continue
+            member = (*module, alias.name)
+            self.bindings[alias.asname or alias.name] = member
+            if node.module in TYPING_MODULES and alias.name == "TYPE_CHECKING":
+                continue
+            target = self.module_of(member, len(member)) or module
+            self.from_imports.append((node.lineno, target))
+
+    def read_body(self, tree: ast.Module) -> bool:
+        """Collect the module's parts; False when a statement is real behaviour."""
+        body = tree.body[1:] if tree.body and _is_docstring(tree.body[0]) else tree.body
+        for node in body:
+            if isinstance(node, ast.Import):
+                self._add_import(node)
+            elif isinstance(node, ast.ImportFrom):
+                self._add_import_from(node)
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                self.functions.append(node)
+            elif (listed := _dunder_all_names(node)) is not None:
+                self.re_exported_names |= listed
+            elif (rebound := _rebound_name(node, self.bindings)) is not None:
+                self.re_exported_names.add(rebound)
+            elif not _is_type_checking_block(node):
+                return False
+        return True
+
+    def re_exports(self) -> tuple[int, list[ModuleParts]] | None:
+        """First line and targets of the re-exporting imports; None when there are none.
+
+        A bare `import x` counts only when `__all__` or a re-binding hands it on:
+        on its own it is an import for its side effect, not a re-export.
+        """
+        counted = list(self.from_imports)
+        counted.extend(
+            (line, parts)
+            for line, bound, parts in self.bare_imports
+            if bound in self.re_exported_names
+        )
+        if not counted:
+            return None
+        return min(line for line, _ in counted), [target for _, target in counted]
+
+    def forwards(self) -> list[ModuleParts] | None:
+        """Target modules when every function forwards; None when one does not."""
+        targets: list[ModuleParts] = []
+        for func in self.functions:
+            callee = _forwarded_callee(func, self.bindings)
+            if callee is None:
+                return None
+            target = self.module_of(callee, len(callee) - 1)
+            if target is None:
+                return None
+            targets.append(target)
+        return targets
+
+
+def _find_pass_through(
+    scan: _ModuleScan, tree: ast.Module
 ) -> tuple[int, str, list[ModuleParts]] | None:
     """Return `(line, what, target modules)` for a pass-through module, else None."""
-    bindings: dict[str, ModuleParts] = {}
-    imported: list[ModuleParts] = []
-    first_import_line: int | None = None
-    functions: list[FunctionNode] = []
-
-    body = tree.body[1:] if tree.body and _is_docstring(tree.body[0]) else tree.body
-    for node in body:
-        if isinstance(node, ast.Import):
-            first_import_line = first_import_line or node.lineno
-            for alias in node.names:
-                parts = tuple(alias.name.split("."))
-                imported.append(parts)
-                bindings[alias.asname or parts[0]] = parts if alias.asname else parts[:1]
-        elif isinstance(node, ast.ImportFrom):
-            if node.level == 0 and node.module == "__future__":
-                continue
-            first_import_line = first_import_line or node.lineno
-            module = _absolute_module(node, package)
-            for alias in node.names:
-                if alias.name == "*":
-                    imported.append(module)
-                    continue
-                member = (*module, alias.name)
-                is_module = _module_file(member, root, source_roots) is not None
-                imported.append(member if is_module else module)
-                bindings[alias.asname or alias.name] = member
-        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            functions.append(node)
-        elif not (
-            _is_dunder_all(node) or _is_type_checking_block(node) or _is_rebinding(node, bindings)
-        ):
+    if not scan.read_body(tree):
+        return None
+    if not scan.functions:
+        found = scan.re_exports()
+        if found is None:
             return None
+        return found[0], "it holds only imports and re-exports of", found[1]
+    targets = scan.forwards()
+    if targets is None:
+        return None
+    line = scan.functions[0].lineno
+    return line, "every function in it only passes its arguments on to", targets
 
-    if not functions:
-        if first_import_line is None:
-            return None
-        return first_import_line, "holds only imports and re-exports of", imported
 
-    targets: list[ModuleParts] = []
-    for func in functions:
-        target = _forward_target(func, bindings)
-        if target is None:
-            return None
-        targets.append(target)
-    return functions[0].lineno, "every function in it only passes its arguments on to", targets
+def _target_text(targets: list[ModuleParts], root: Path, source_roots: list[Path]) -> str:
+    labels: list[str] = []
+    for parts in sorted(set(targets)):
+        target_file = _module_file(parts, root, source_roots)
+        dotted = ".".join(parts)
+        labels.append(f"{dotted} ({target_file})" if target_file else dotted)
+    text = ", ".join(labels[:MAX_TARGETS_SHOWN])
+    hidden = len(labels) - MAX_TARGETS_SHOWN
+    return f"{text} and {hidden} more" if hidden > 0 else text
 
 
 def check_rl008(root: Path, spec: StructureSpec | None) -> list[Diagnostic]:
@@ -242,18 +344,12 @@ def check_rl008(root: Path, spec: StructureSpec | None) -> list[Diagnostic]:
         except (OSError, UnicodeDecodeError, SyntaxError, ValueError):
             continue
 
-        package = _package_parts(file_path, source_roots)
-        found = _analyse_module(tree, package, root, source_roots)
+        scan = _ModuleScan(_package_parts(file_path, source_roots), root, source_roots)
+        found = _find_pass_through(scan, tree)
         if found is None:
             continue
         line, what, targets = found
-
-        labels: list[str] = []
-        for parts in sorted(set(targets)):
-            target_file = _module_file(parts, root, source_roots)
-            dotted = ".".join(parts)
-            labels.append(f"{dotted} ({target_file})" if target_file else dotted)
-        target_text = ", ".join(labels)
+        target_text = _target_text(targets, root, source_roots)
 
         diagnostics.append(
             Diagnostic(

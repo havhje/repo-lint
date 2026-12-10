@@ -41,7 +41,7 @@ def _repo(tmp_path: Path, lint_toml: str = "", *, bare_noqa: bool = False) -> Pa
     _write(repo, "src/pkg/__init__.py", "")
     _write(repo, JUNK_NAME_FILE, "x = 1\n")
     if bare_noqa:
-        _write(repo, BARE_NOQA_FILE, "import os  # noqa\n\nLIMIT = 3\n")
+        _write(repo, BARE_NOQA_FILE, "import os  # noqa\n")
     return repo
 
 
@@ -225,7 +225,7 @@ def test_diff_mode_reports_new_advice_without_failing(
     assert "RL007" not in out.replace(rule_list, "")
 
     _write(repo, "src/pkg/helpers.py", "y = 2\n")
-    _write(repo, BARE_NOQA_FILE, "import os  # noqa\n\nLIMIT = 3\n")
+    _write(repo, BARE_NOQA_FILE, "import os  # noqa\n")
     _git(repo, "add", "-A")
 
     code, out, _ = _lint(repo, capsys, "--diff", "HEAD", "--json")

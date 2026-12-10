@@ -404,7 +404,7 @@ def test_pi_check_mode_is_silent_when_new_findings_are_advice_only(tmp_path: Pat
 def test_hook_hands_back_errors_without_advice_by_default(tmp_path: Path) -> None:
     repo = _advice_repo(tmp_path)
     _write(repo, "src/pkg/utils.py", "x = 1\n")
-    _write(repo, "src/pkg/parser.py", "import os  # noqa\n\nLIMIT = 3\n")
+    _write(repo, "src/pkg/parser.py", "import os  # noqa\n")
 
     code, output = _run(["check", str(repo), *LINT_ONLY])
 
@@ -417,7 +417,7 @@ def test_hook_hands_back_errors_without_advice_by_default(tmp_path: Path) -> Non
 def test_hook_include_advice_flag_adds_advice_to_the_hand_back(tmp_path: Path) -> None:
     repo = _advice_repo(tmp_path)
     _write(repo, "src/pkg/utils.py", "x = 1\n")
-    _write(repo, "src/pkg/parser.py", "import os  # noqa\n\nLIMIT = 3\n")
+    _write(repo, "src/pkg/parser.py", "import os  # noqa\n")
 
     code, output = _run(["check", str(repo), *LINT_ONLY, "--include-advice"])
 

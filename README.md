@@ -136,7 +136,7 @@ The JSON map is a subset of the text map: it does not yet carry defaults, facets
 | `RL005` | One-way imports between units | Checks AST `import` / `from ... import` statements (including relative imports) between workspace packages (`packages/*/src`) or single-package units (`src/<pkg>/<unit>`, a subpackage or a top-level module). Always reports import loops between units, even without `[layers]` (disable with `[layers].detect_cycles = false`). With `[layers.order]`, rejects upward or cross-layer imports; with `[layers].require_all_units = true`, every unit must be listed in the order. With `[layers].public_only = true`, an import from one unit into another must go through the unit itself (`import pkg.unit`, `from pkg import unit`, `from pkg.unit import name`); reaching an inner module is a finding, see [Public interface of a unit](#public-interface-of-a-unit). `repo-lint --map` prints the order top to bottom. |
 | `RL006` | No runtime `sys.path` mutation | Parses AST across source roots and forbids mutating calls (`append`, `insert`, `extend`, `remove`, `pop`, `clear`, `reverse`, `sort`) or assignments/deletions targeting `sys.path` (including `import sys as ...` and `from sys import path as ...`). |
 | `RL007` | Deterministic naming guardrails | Bans **junk-drawer names** (`utils`, `helpers`, `common`, `misc`, `shared`, `stuff`, `temp`, `tmp`, `old`, `new`, `v2`, `v3`, `final`, `backup`, `copy`) in code roots, enforces `[naming].code_case` (`snake_case` by default), optional `[naming].docs_case` under `docs/` and `skills/`, optional minimum word counts for code file and directory names (`min_words_file`, `min_words_dir`; words are split on `_` and `-`), and per-directory `file_pattern` / `subdir_pattern` regexes. |
-| `RL008` | Pass-through modules | Reports, at level `advice`, a Python module under the source roots (`[lint].source_paths`) that adds a layer to trace and no behaviour: either its body holds only imports, re-exports (`name = imported.name`) and `__all__`, or every function in it is a single statement that returns or calls one imported function with the same arguments, unchanged. The finding names the module, the module(s) it forwards to, and the fix: import from the target directly and delete the module, or give it real behaviour. See [Pass-through modules](#pass-through-modules-rl008) for what is not reported and the allow list. |
+| `RL008` | Pass-through modules | Reports, at level `advice`, a Python module under the source roots (`[lint].source_paths`) that adds a layer to trace and no behaviour: either its body holds only re-exporting imports (`from x import name`, or `import x` handed on through `__all__` or `name = x.name`) and `__all__`, or every function in it is a single statement that returns or calls one imported function with the same arguments, unchanged. The finding names the module, the module(s) it forwards to, and the fix: import from the target directly and delete the module, or give it real behaviour. See [Pass-through modules](#pass-through-modules-rl008) for what is not reported and the allow list. |
 
 ### Finding levels
 
@@ -287,21 +287,29 @@ Reported, when the whole module is one of these:
 
 | Module shape | Example |
 |---|---|
-| Only imports, re-exports and `__all__` | `from my_pkg.order_core import place_order` and nothing else |
+| Only re-exporting imports and `__all__` | `from my_pkg.order_core import place_order` and nothing else |
 | Every function forwards | `def place(order_id, amount): return order_core.place_order(order_id, amount)` |
 
-A docstring, `from __future__ import ...`, an `if TYPE_CHECKING:` block of imports, `__all__`, and re-binding an imported name (`place = order_core.place_order`) do not count as behaviour. A forwarding function may have a docstring, may `return` the call or only call it, may `await` it, and may pass its parameters by position, by keyword, or as `*args` / `**kwargs`.
+A docstring, `from __future__ import ...`, an `if TYPE_CHECKING:` block of imports, `__all__`, and re-binding an imported name (`place = order_core.place_order`) do not count as behaviour. A forwarding function may have a docstring, may `return` the call or only call it, and may `await` it. It passes every parameter exactly once, in its own place: positional arguments are the first parameters in declared order, a keyword carries the parameter of the same name (`amount=amount`), `*args` comes last after every positional parameter, and `**kwargs` is passed as `**kwargs`. A function without parameters that calls an imported function without arguments (`def make_client(): return core.make_client()`) fits this wording and is a hit.
+
+A bare `import x` counts as a re-export only when the module hands it on, through `__all__` or a re-binding. `from x import name` always counts.
 
 Not reported:
 
 - `__init__.py` and `conftest.py`, files outside the source roots (tests, scripts), non-Python files, and files that do not parse.
 - A module with a class definition (protocols and abstract base classes included) or any other statement: a constant, a module-level call, `try` / `except ImportError`, `if __name__ == "__main__":`.
-- A module where at least one function does something else: more than one statement, a changed, added, dropped or reordered argument, a parameter default, a decorator (`@overload`, `@abstractmethod`, `@cache`, ...), a changed result, or a body of `...`, `pass` or `raise NotImplementedError`.
+- A module where at least one function does something else: more than one statement, a changed, added, dropped, reordered or renamed argument (`core.total(b, a)`, `core.total(a=b, b=a)`, `core.total(a, tax=b)`), a parameter default, a decorator (`@overload`, `@abstractmethod`, `@cache`, ...), a changed result, or a body of `...`, `pass` or `raise NotImplementedError`.
 - A module whose functions call something that is not imported in that module (a builtin, a local name, a method of an argument): there is no other module to name.
+- A module with only bare imports (`import readline`, registration imports): these are imports for their side effect.
+- A type-only module: `from typing import TYPE_CHECKING` and an `if TYPE_CHECKING:` block of imports.
 - An empty module, a docstring-only module, and a module with only `from __future__` imports.
 - Files listed in `[pass_through].allow`. An entry is an exact file path or a directory path (everything under it), relative to the repository root. Glob patterns, empty entries and wrong types exit `2`.
 
-The finding points at the first import (re-export module) or the first function (forwarding module). When the target lives in a source root the finding also names its file, for example `my_pkg.order_core (src/my_pkg/order_core.py)`; several targets are all listed. Under `--diff`, a pass-through module is reported when the file is new or changed; an untouched old one stays quiet.
+Expected hits to put in `[pass_through].allow`: a facade module such as an `api.py` that deliberately defines a package's public surface, and a module that gives a public name to a C extension.
+
+Only the source roots are scanned. A flat-layout package (at the repository root, not under `src/`) is scanned only when `[lint].source_paths` names it.
+
+The finding points at the first re-exporting import (re-export module) or the first function (forwarding module). The target is always a module: for `from my_pkg.order_core import client` and `client.send(x)` it is `my_pkg.order_core`. When the target lives in a source root the finding also names its file, for example `my_pkg.order_core (src/my_pkg/order_core.py)`. At most three targets are listed, followed by `and N more`. Under `--diff`, a pass-through module is reported when the file is new or changed, so any edit to an old pass-through module reports it; an untouched one stays quiet.
 
 ### Public interface of a unit
 

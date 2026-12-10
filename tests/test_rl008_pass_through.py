@@ -136,6 +136,18 @@ def test_forwarding_functions_module_is_reported_at_first_forwarder(tmp_path: Pa
             id="await",
         ),
         pytest.param(
+            "from pkg.order_core import place_order\n\n\n"
+            "def place(order_id, amount):\n"
+            "    return place_order(amount=amount, order_id=order_id)\n",
+            id="keywords-under-own-names",
+        ),
+        pytest.param(
+            "from pkg.order_core import place_order\n\n\n"
+            "def place(order_id, *rest, amount, **extra):\n"
+            "    return place_order(order_id, *rest, amount=amount, **extra)\n",
+            id="prefix-star-keyword-double-star",
+        ),
+        pytest.param(
             "from .order_core import cancel_order\n\n\n"
             "def cancel(order_id):\n    return cancel_order(order_id)\n",
             id="relative-import",
@@ -160,13 +172,81 @@ def test_pass_through_variants_are_reported(tmp_path: Path, source: str) -> None
 
 
 def test_several_targets_are_all_named(tmp_path: Path) -> None:
-    repo = _repo(tmp_path, "import json\nfrom pkg.order_core import place_order\n")
+    repo = _repo(tmp_path, "from json import dumps\nfrom pkg.order_core import place_order\n")
 
     diags = _rl008(repo)
 
     assert [d.path for d in diags] == [SHIM]
     assert f"json, pkg.order_core ({CORE})" in diags[0].message
     assert f"json, pkg.order_core ({CORE})" in diags[0].fix
+
+
+def test_more_than_three_targets_are_shortened(tmp_path: Path) -> None:
+    source = (
+        "from csv import reader\nfrom json import dumps\nfrom os import sep\n"
+        "from shutil import copy\nfrom tomllib import loads\n"
+    )
+    repo = _repo(tmp_path, source)
+
+    diags = _rl008(repo)
+
+    assert [d.path for d in diags] == [SHIM]
+    assert "re-exports of csv, json, os and 2 more." in diags[0].message
+    assert "Import from csv, json, os and 2 more directly" in diags[0].fix
+    assert "shutil" not in diags[0].message + diags[0].fix
+
+
+@pytest.mark.parametrize(
+    ("source", "target"),
+    [
+        pytest.param(
+            "from pkg.order_core import client\n\n\n"
+            "def send(order_id):\n    return client.send(order_id)\n",
+            f"to pkg.order_core ({CORE}).",
+            id="object-in-source-root-module",
+        ),
+        pytest.param(
+            "from datetime import datetime\n\n\n"
+            "def parse(text):\n    return datetime.fromisoformat(text)\n",
+            "to datetime.",
+            id="class-in-stdlib-module",
+        ),
+        pytest.param(
+            "import os.path\n\n\ndef base(path):\n    return os.path.basename(path)\n",
+            "to os.path.",
+            id="dotted-bare-import",
+        ),
+        pytest.param(
+            "from pkg import order_core as core\n\n\n"
+            "def place(order_id, amount):\n    return core.place_order(order_id, amount)\n",
+            f"to pkg.order_core ({CORE}).",
+            id="submodule-from-import",
+        ),
+    ],
+)
+def test_target_is_the_module_not_an_object_in_it(tmp_path: Path, source: str, target: str) -> None:
+    repo = _repo(tmp_path, source)
+
+    diags = _rl008(repo)
+
+    assert [d.path for d in diags] == [SHIM]
+    assert diags[0].message.endswith(target)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param('import json\n\n__all__ = ["json"]\n', id="bare-import-in-all"),
+        pytest.param("import json\n\ndumps = json.dumps\n", id="bare-import-rebound"),
+    ],
+)
+def test_bare_import_counts_when_it_is_re_exported(tmp_path: Path, source: str) -> None:
+    repo = _repo(tmp_path, source)
+
+    diags = _rl008(repo)
+
+    assert [(d.path, d.line) for d in diags] == [(SHIM, 1)]
+    assert diags[0].message.endswith("re-exports of json.")
 
 
 @pytest.mark.parametrize(
@@ -197,6 +277,47 @@ def test_several_targets_are_all_named(tmp_path: Path) -> None:
             "from pkg.order_core import place_order\n\n\n"
             "def place(order_id, amount):\n    return place_order(amount, order_id)\n",
             id="reorders-arguments",
+        ),
+        pytest.param(
+            "from pkg import order_core\n\n\n"
+            "def place(order_id, amount):\n"
+            "    return order_core.place_order(order_id=amount, amount=order_id)\n",
+            id="swaps-keywords",
+        ),
+        pytest.param(
+            "from pkg import order_core\n\n\n"
+            "def place(order_id, amount):\n"
+            "    return order_core.place_order(order_id, tax=amount)\n",
+            id="renames-keyword",
+        ),
+        pytest.param(
+            "from pkg import order_core\n\n\n"
+            "def place(order_id, amount):\n"
+            "    return order_core.place_order(amount, amount=order_id)\n",
+            id="positional-is-not-a-prefix",
+        ),
+        pytest.param(
+            "from pkg import order_core\n\n\n"
+            "def place(order_id, *rest):\n"
+            "    return order_core.place_order(*rest, order_id=order_id)\n",
+            id="star-args-before-named-parameter",
+        ),
+        pytest.param("import os\n", id="lone-bare-import"),
+        pytest.param("import readline  # noqa: F401\n", id="side-effect-import"),
+        pytest.param(
+            "import pkg.order_core\nimport pkg.order_core as core\n",
+            id="registration-imports",
+        ),
+        pytest.param(
+            "from typing import TYPE_CHECKING\n\n"
+            "if TYPE_CHECKING:\n    from pkg.order_core import place_order\n",
+            id="type-only-module",
+        ),
+        pytest.param(
+            "from __future__ import annotations\n\nimport typing\n"
+            "from typing import TYPE_CHECKING as CHECKING\n\n"
+            "if typing.TYPE_CHECKING:\n    import json\n",
+            id="type-only-module-with-bare-typing",
         ),
         pytest.param(
             "from pkg.order_core import place_order\n\n\n"

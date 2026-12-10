@@ -33,7 +33,7 @@ The front door of a unit: the unit's own module (`__init__.py` of a subpackage, 
 _Avoid_: API surface, facade.
 
 **Pass-through module**:
-A module that adds a layer to trace and no behaviour: it holds only imports, re-exports and `__all__`, or every function in it hands the same arguments, unchanged, to one imported function. `RL008` reports it as advice; `[pass_through].allow` in `structure.toml` lists deliberate exceptions.
+A module that adds a layer to trace and no behaviour: it holds only re-exporting imports and `__all__`, or every function in it hands the same arguments, unchanged, to one imported function. `RL008` reports it as advice; `[pass_through].allow` in `structure.toml` lists deliberate exceptions.
 _Avoid_: Shim, wrapper, facade.
 
 **Diagnostic**:
