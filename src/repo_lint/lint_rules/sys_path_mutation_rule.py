@@ -21,7 +21,7 @@ MUTATING_METHODS: frozenset[str] = frozenset({
 })
 
 
-def _resolve_source_roots(root: Path, spec: StructureSpec) -> list[Path]:
+def resolve_source_roots(root: Path, spec: StructureSpec) -> list[Path]:
     patterns = spec.source_paths if spec.source_paths is not None else DEFAULT_SOURCE_PATHS
     resolved_dirs: list[Path] = []
     seen_keys: set[str] = set()
@@ -60,11 +60,11 @@ def _resolve_source_roots(root: Path, spec: StructureSpec) -> list[Path]:
     return resolved_dirs
 
 
-def _iter_source_python_files(root: Path, spec: StructureSpec) -> list[tuple[Path, str]]:
+def iter_source_python_files(root: Path, spec: StructureSpec) -> list[tuple[Path, str]]:
     python_files: list[tuple[Path, str]] = []
     seen_files: set[str] = set()
 
-    for source_root in _resolve_source_roots(root, spec):
+    for source_root in resolve_source_roots(root, spec):
         for dirpath, dirnames, filenames in os.walk(source_root, topdown=True):
             current_dir = Path(dirpath)
             rel_dir = normalize_rel_path(current_dir, root=root)
@@ -149,7 +149,7 @@ def check_rl006(root: Path, spec: StructureSpec | None) -> list[Diagnostic]:
     effective_spec = spec if spec is not None else StructureSpec()
     diagnostics: list[Diagnostic] = []
 
-    for file_path, rel_path in _iter_source_python_files(root, effective_spec):
+    for file_path, rel_path in iter_source_python_files(root, effective_spec):
         try:
             source = file_path.read_text(encoding="utf-8")
             tree = ast.parse(source, filename=rel_path)

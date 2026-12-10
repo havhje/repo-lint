@@ -64,8 +64,8 @@ def test_cli_all_and_json_end_to_end(tmp_path: Path) -> None:
     assert proc_all.returncode == 0
     assert proc_all.stderr == ""
     assert proc_all.stdout.strip() == (
-        "repo-lint (all): 0 findings across 7 rules "
-        "(RL001, RL002, RL003, RL004, RL005, RL006, RL007)."
+        "repo-lint (all): 0 findings across 8 rules "
+        "(RL001, RL002, RL003, RL004, RL005, RL006, RL007, RL008)."
     )
 
     proc_json = _run_cli_subprocess(["--json"], cwd=tmp_path)
