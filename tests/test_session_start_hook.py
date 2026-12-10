@@ -5,9 +5,11 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from repo_lint.entry_points import command_line
 from repo_lint.entry_points import session_start_hook as hook
 from repo_lint.entry_points.session_start_hook import run_repo_lint_hook
 
@@ -103,7 +105,7 @@ def _context_text(harness: str, output: str) -> str:
 def _assert_is_short_map(text: str) -> None:
     lines = text.splitlines()
     assert lines[0].startswith("Repository structure map (repo-lint)")
-    assert "`repo-lint --map`" in lines[0]
+    assert "`repo-lint --map" in lines[0]
     assert "src/ — Package source." in lines
     assert any(line.strip() == "core_logic/ — The work." for line in lines)
     assert any(line.strip().startswith("uses: core_logic") for line in lines)
@@ -119,7 +121,195 @@ def test_json_harness_gets_the_short_map_in_its_context_field(tmp_path: Path, ha
     assert output.endswith("\n") and output.count("\n") == 1
     text = _context_text(harness, output)
     _assert_is_short_map(text)
+    assert "which units import which" in text.splitlines()[0]
     assert "shortened" not in text
+
+
+@pytest.mark.parametrize("harness", ["claude", "codex"])
+def test_payload_without_cwd_falls_back_to_the_process_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, harness: str
+) -> None:
+    repo = _governed_repo(tmp_path)
+    monkeypatch.chdir(repo)
+
+    code, output, _ = _run([harness, START], {"hook_event_name": "SessionStart"})
+
+    assert code == 0
+    _assert_is_short_map(_context_text(harness, output))
+
+
+def test_agy_skips_workspace_paths_that_do_not_exist(tmp_path: Path) -> None:
+    repo = _governed_repo(tmp_path)
+    payload = {
+        "hookEventName": "SessionStart",
+        "workspacePaths": [str(tmp_path / "gone"), str(repo)],
+        "cwd": "",
+    }
+
+    code, output, _ = _run(["agy", START], payload)
+
+    assert code == 0
+    _assert_is_short_map(_context_text("agy", output))
+
+
+@pytest.mark.parametrize("harness", JSON_HARNESSES)
+def test_non_ascii_purposes_survive_the_json_wrapper(tmp_path: Path, harness: str) -> None:
+    toml = STRUCTURE_TOML.replace("The work.", "Kjernelogikk: blåbær, 日本語 — ferdig.")
+    repo = _make_repo(tmp_path, {**GOVERNED_FILES, "structure.toml": toml})
+
+    code, output, _ = _run([harness, START], _start_payload(harness, repo))
+
+    assert code == 0
+    text = _context_text(harness, output)
+    assert "core_logic/ — Kjernelogikk: blåbær, 日本語 — ferdig." in text
+
+
+def test_plain_mode_writes_utf8_to_an_ascii_stdout(tmp_path: Path) -> None:
+    repo = _governed_repo(tmp_path)
+    raw = io.BytesIO()
+    ascii_stdout = io.TextIOWrapper(raw, encoding="ascii")
+
+    code = run_repo_lint_hook(
+        ["check", str(repo), START],
+        stdin=io.StringIO(""),
+        stdout=ascii_stdout,
+        stderr=io.StringIO(),
+    )
+
+    assert code == 0
+    _assert_is_short_map(raw.getvalue().decode("utf-8"))
+
+
+@pytest.mark.skipif(not Path("/dev/full").exists(), reason="needs /dev/full")
+@pytest.mark.parametrize("harness", ["claude", "agy", "check"])
+def test_unwritable_stdout_fails_open_without_noise(tmp_path: Path, harness: str) -> None:
+    repo = _governed_repo(tmp_path)
+    args = ["check", str(repo)] if harness == "check" else [harness]
+
+    with open("/dev/full", "w") as full:
+        proc = subprocess.run(
+            [sys.executable, "-m", "repo_lint.entry_points.session_start_hook", *args, START],
+            input=json.dumps(_start_payload(harness, repo)),
+            stdout=full,
+            stderr=subprocess.PIPE,
+            text=True,
+            check=False,
+        )
+
+    assert (proc.returncode, proc.stderr) == (0, "")
+
+
+@pytest.mark.parametrize("toml", ["", "[defaults]\nmax_files_per_code_dir = 10\n"])
+def test_structure_toml_without_a_tree_prints_nothing(tmp_path: Path, toml: str) -> None:
+    repo = _make_repo(tmp_path, {**GOVERNED_FILES, "structure.toml": toml})
+
+    assert _run(["claude", START], _start_payload("claude", repo)) == (0, "", "")
+    assert _run(["check", str(repo), START], raw_stdin="") == (0, "", "")
+
+
+def test_first_line_does_not_promise_unit_imports_when_there_are_none(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path, {"structure.toml": STRUCTURE_TOML, "src/notes.txt": "x\n"})
+
+    code, output, _ = _run(["check", str(repo), START], raw_stdin="")
+
+    assert code == 0
+    first = output.splitlines()[0]
+    assert first.startswith("Repository structure map (repo-lint)")
+    assert "import" not in first
+    assert "src/ — Package source." in output.splitlines()
+
+
+def test_commands_name_the_root_when_started_in_a_subdirectory(tmp_path: Path) -> None:
+    repo = _big_repo(tmp_path)
+    cwd = repo / "src" / "app"
+
+    _, output, _ = _run(["check", str(cwd), START], raw_stdin="")
+    _, cut, _ = _run(["check", str(cwd), START, "--max-chars", "600"], raw_stdin="")
+
+    assert "`repo-lint --map --root ../..`" in output.splitlines()[0]
+    assert "`repo-lint --map --short --root ../..`" in cut.splitlines()[-1]
+
+
+def test_commands_name_a_nested_root_by_relative_path(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path, {"README.md": "# plain\n"})
+    for rel, content in GOVERNED_FILES.items():
+        _write(repo, f"services/api/{rel}", content)
+    cwd = repo / "services" / "api" / "src"
+
+    code, output, _ = _run(["claude", START], _start_payload("claude", cwd))
+
+    assert code == 0
+    first = _context_text("claude", output).splitlines()[0]
+    assert "`repo-lint --map --root ..`" in first
+
+
+def test_commands_name_a_far_root_by_absolute_path(tmp_path: Path) -> None:
+    repo = _governed_repo(tmp_path)
+    cwd = repo / "src" / "app" / "core_logic" / "deep" / "deeper"
+    cwd.mkdir(parents=True)
+
+    _, output, _ = _run(["check", str(cwd), START], raw_stdin="")
+
+    assert f"`repo-lint --map --root {repo.resolve()}`" in output.splitlines()[0]
+
+
+def test_commands_stay_short_at_the_root_itself(tmp_path: Path) -> None:
+    repo = _governed_repo(tmp_path)
+
+    _, output, _ = _run(["check", str(repo), START], raw_stdin="")
+
+    assert "`repo-lint --map`" in output.splitlines()[0]
+    assert "--root" not in output
+
+
+def test_unit_imports_are_not_built_when_the_tree_fills_the_cap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _big_repo(tmp_path)
+    calls: list[Path] = []
+    real = command_line.build_unit_import_graph
+
+    def _counting(root: Path, spec: Any) -> object:
+        calls.append(root)
+        return real(root, spec)
+
+    monkeypatch.setattr(command_line, "build_unit_import_graph", _counting)
+
+    code, output, _ = _run(["check", str(repo), START, "--max-chars", "600"], raw_stdin="")
+
+    assert code == 0
+    assert calls == []
+    assert "import" not in output.splitlines()[0]
+    assert "shortened" in output.splitlines()[-1]
+
+    code, output, _ = _run(["check", str(repo), START, "--max-chars", "100000"], raw_stdin="")
+
+    assert code == 0
+    assert len(calls) == 1
+    assert "which units import which" in output.splitlines()[0]
+
+
+def test_a_cut_unit_section_is_not_promised_in_the_first_line(tmp_path: Path) -> None:
+    repo = _governed_repo(tmp_path)
+    _, full, _ = _run(["check", str(repo), START], raw_stdin="")
+    tree_end = full.index("Unit imports")
+
+    code, output, _ = _run(
+        ["check", str(repo), START, "--max-chars", str(tree_end + 60)], raw_stdin=""
+    )
+
+    assert code == 0
+    assert "import" not in output.splitlines()[0]
+    assert "shortened" in output.splitlines()[-1]
+
+
+def test_max_chars_does_not_swallow_a_path(tmp_path: Path) -> None:
+    repo = _governed_repo(tmp_path)
+
+    code, output, err = _run(["check", START, "--max-chars", str(repo)], raw_stdin="")
+
+    assert (code, output) == (2, "")
+    assert err.startswith("Error: --max-chars")
 
 
 def test_flag_may_come_before_the_harness_name(tmp_path: Path) -> None:
@@ -223,7 +413,7 @@ def test_max_chars_cuts_the_map_at_a_line_boundary_and_says_so(
     assert len(text) <= 600
     *kept, notice = text.splitlines()
     assert 2 < len(kept) < len(full_lines)
-    assert kept == full_lines[: len(kept)]
+    assert kept[1:] == full_lines[1 : len(kept)]
     assert "shortened" in notice
     assert "`repo-lint --map --short`" in notice
 
