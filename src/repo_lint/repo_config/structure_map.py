@@ -78,13 +78,20 @@ def _format_import_chain(spec: StructureSpec, graph: UnitImportGraph | None = No
     if not chain:
         return []
     lines = ["", "Import chain ([layers.order]; a unit may import only units listed below it):"]
+    if all(rank is None for _unit, rank in chain):
+        lines[1] = (
+            'Inner orders ([layers.inside."<unit>".order]; a member may import only members '
+            "listed below it):"
+        )
     for unit, rank in chain:
         purpose = _unit_purpose(unit, spec)
         label = unit + _public_names_note(unit, graph)
-        mark = "-" if rank is None else rank
+        mark = "-" if rank is None else str(rank)
         lines.append(f"  {mark}  {label}" + (f" \u2014 {purpose}" if purpose else ""))
-        inner_lines = [f"       {low}  {member}" for member, low in _inner_order(unit, spec)]
-        lines.extend(inner_lines)
+        inner = _inner_order(unit, spec)
+        width = max((len(str(inner_rank)) for _member, inner_rank in inner), default=0)
+        indent = " " * (len(mark) + 6)
+        lines.extend(f"{indent}{inner_rank:>{width}}  {member}" for member, inner_rank in inner)
     return lines
 
 

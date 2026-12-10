@@ -39,7 +39,8 @@ class Diagnostic:
 
     `also_at` lists further `(path, line)` places that are part of the same finding,
     such as the other imports of an import loop. Under `--diff` a line-scoped finding
-    is kept when any of its places changed. It is not part of `to_dict()`.
+    is kept when any of its places changed. It is not part of `to_dict()` and does not
+    take part in comparing two findings.
     """
 
     rule: str
@@ -48,7 +49,7 @@ class Diagnostic:
     message: str
     fix: str
     level: FindingLevel = LEVEL_ERROR
-    also_at: tuple[tuple[str, int], ...] = ()
+    also_at: tuple[tuple[str, int], ...] = field(default=(), compare=False)
 
     def __post_init__(self) -> None:
         if self.level not in VALID_LEVELS:

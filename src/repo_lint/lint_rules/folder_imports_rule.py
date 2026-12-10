@@ -8,7 +8,6 @@ sub-packages of one folder, and the order a unit declares for its own direct chi
 from __future__ import annotations
 
 import ast
-from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -17,6 +16,7 @@ from repo_lint.data_models import LEVEL_ADVICE, Diagnostic, InnerOrderSpec, Laye
 INIT_NAME = "__init__"
 
 ModulePath = tuple[str, ...]
+ImportPlace = tuple[str, int]
 
 
 @dataclass(frozen=True)
@@ -65,23 +65,31 @@ class _ModuleIndex:
         return None
 
 
-def _is_type_checking_test(test: ast.expr) -> bool:
+def _is_not_run_on_import(test: ast.expr) -> bool:
+    """True for `if TYPE_CHECKING:` and `if __name__ == "__main__":` tests."""
     if isinstance(test, ast.Name):
         return test.id == "TYPE_CHECKING"
-    return isinstance(test, ast.Attribute) and test.attr == "TYPE_CHECKING"
+    if isinstance(test, ast.Attribute):
+        return test.attr == "TYPE_CHECKING"
+    if isinstance(test, ast.Compare) and len(test.ops) == 1 and isinstance(test.ops[0], ast.Eq):
+        sides = (test.left, test.comparators[0])
+        return any(isinstance(side, ast.Name) and side.id == "__name__" for side in sides) and any(
+            isinstance(side, ast.Constant) and side.value == "__main__" for side in sides
+        )
+    return False
 
 
 def _iter_import_nodes(
     body: list[ast.stmt], at_load: bool = True
 ) -> list[tuple[ast.Import | ast.ImportFrom, bool]]:
-    """Return `(import node, at_load)`; `at_load` is False inside functions and type-only blocks."""
+    """Return `(import node, at_load)`; `at_load` is False where import does not run the code."""
     found: list[tuple[ast.Import | ast.ImportFrom, bool]] = []
     for stmt in body:
         if isinstance(stmt, (ast.Import, ast.ImportFrom)):
             found.append((stmt, at_load))
         elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
             found.extend(_iter_import_nodes(stmt.body, False))
-        elif isinstance(stmt, ast.If) and _is_type_checking_test(stmt.test):
+        elif isinstance(stmt, ast.If) and _is_not_run_on_import(stmt.test):
             found.extend(_iter_import_nodes(stmt.body, False))
             found.extend(_iter_import_nodes(stmt.orelse, at_load))
         else:
@@ -123,6 +131,7 @@ def _imported_module_paths(
 
 
 def _resolved_imports(module_file: ModuleFile, index: _ModuleIndex) -> list[_ResolvedImport]:
+    """Return the file's imports of known modules, by line; parsed once per RL005 run."""
     try:
         text = module_file.abs_path.read_text(encoding="utf-8")
         tree = ast.parse(text, filename=str(module_file.abs_path))
@@ -145,29 +154,40 @@ def _shared_folder(source: ModulePath, target: ModulePath) -> ModulePath:
     return source[:depth]
 
 
-_FolderGraph = dict[str, dict[str, tuple[str, int]]]
+_FolderGraph = dict[str, dict[str, ImportPlace]]
+_FileImports = list[tuple[ModuleFile, list[_ResolvedImport]]]
 
 
-def _shortest_loop_through(graph: _FolderGraph, start: str) -> list[str] | None:
-    """Return the shortest loop `[start, ..., start]`, ties broken by name, or None."""
-    came_from: dict[str, str] = {}
-    queue = deque([start])
-    while queue:
-        node = queue.popleft()
-        for target in sorted(graph.get(node, {})):
-            if target == start:
-                trail = [node]
-                while trail[-1] != start:
-                    trail.append(came_from[trail[-1]])
-                return [*reversed(trail), start]
-            if target not in came_from:
-                came_from[target] = node
-                queue.append(target)
-    return None
+def _loop_groups(graph: _FolderGraph) -> list[list[str]]:
+    """Return each group of two or more members that import each other in a circle, sorted."""
+    reach: dict[str, set[str]] = {}
+    for start in graph:
+        seen: set[str] = set()
+        todo = list(graph[start])
+        while todo:
+            node = todo.pop()
+            if node not in seen:
+                seen.add(node)
+                todo.extend(graph.get(node, {}))
+        reach[start] = seen
+
+    groups: list[list[str]] = []
+    grouped: set[str] = set()
+    for start in sorted(graph):
+        if start in grouped or start not in reach[start]:
+            continue
+        group = sorted(node for node in reach[start] if start in reach.get(node, set()))
+        grouped.update(group)
+        groups.append(group)
+    return groups
+
+
+def _join_names(names: list[str]) -> str:
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
 
 
 def _loop_diagnostic(
-    folder: str, loop: list[str], graph: _FolderGraph, packages: set[str]
+    folder: str, group: list[str], graph: _FolderGraph, packages: set[str]
 ) -> Diagnostic:
     def _label(node: str) -> str:
         return f"{node}/" if node in packages else node
@@ -175,32 +195,45 @@ def _loop_diagnostic(
     def _file(node: str) -> str:
         return f"{folder}/{node}/" if node in packages else f"{folder}/{node}.py"
 
-    places = [graph[source][target] for source, target in zip(loop, loop[1:], strict=False)]
+    edges = [
+        (source, target, graph[source][target])
+        for source in group
+        for target in sorted(graph.get(source, {}))
+        if target in group
+    ]
+    if len(edges) == len(group):
+        chain = [group[0]]
+        while len(chain) <= len(group):
+            chain.append(next(target for source, target, _ in edges if source == chain[-1]))
+        shape = " -> ".join(_label(node) for node in chain)
+        edges.sort(key=lambda edge: chain.index(edge[0]))
+    else:
+        shape = f"{_join_names([_label(node) for node in group])} import each other in a circle"
     imports = ", ".join(
-        f"{path}:{line} imports {_label(target)}"
-        for (path, line), target in zip(places, loop[1:], strict=True)
+        f"{path}:{line} imports {_label(target)}" for _, target, (path, line) in edges
     )
-    members = sorted(set(loop))
-    if INIT_NAME in members:
-        back_path, back_line = places[loop.index(INIT_NAME, 1) - 1]
+
+    if INIT_NAME in group:
+        back = [f"{path}:{line}" for _, target, (path, line) in edges if target == INIT_NAME]
         fix = (
-            f"A module in {folder}/ imports a name from the package's own __init__.py, "
-            "which imports that module: import it from the module that defines it "
-            f"instead (from <package>.<module> import name), in {back_path}:{back_line}"
+            f"A module in {folder}/ imports from the package's own __init__.py, which "
+            f"imports that module: in {_join_names(back)}, import it from the module that "
+            "defines it instead (from <package>.<module> import name), or move the name "
+            "out of __init__.py into its own module that both import"
         )
     else:
         fix = (
             f"Move the part they share into a third module in {folder}/ that each imports, "
-            f"or merge {' and '.join(_file(node) for node in members)}; an import needed "
+            f"or merge {_join_names([_file(node) for node in group])}; an import needed "
             "only for type hints can go under `if TYPE_CHECKING:`"
         )
+    places = [place for _, _, place in edges]
     return Diagnostic(
         rule="RL005",
         path=places[0][0],
         line=places[0][1],
         message=(
-            f"Import loop between modules in {folder}/: "
-            f"{' -> '.join(_label(node) for node in loop)} ({imports}). "
+            f"Import loop between modules in {folder}/: {shape} ({imports}). "
             "Modules in one folder must not import each other in a circle."
         ),
         fix=f"{fix} (or set [layers].detect_cycles = false in structure.toml).",
@@ -209,20 +242,19 @@ def _loop_diagnostic(
     )
 
 
-def check_file_loops(files: list[ModuleFile], unit_folder: str | None) -> list[Diagnostic]:
-    """Report import loops between the modules and sub-packages of one folder, as advice.
-
-    Only imports that run when the module is loaded count: imports inside a function and
-    under `if TYPE_CHECKING:` are left out. In `unit_folder`, whose children are the units,
-    only loops through `__init__.py` are reported; the unit loop check covers the rest.
-    """
-    index = _ModuleIndex(files)
+def _check_file_loops(
+    file_imports: _FileImports,
+    unit_folder: str | None,
+    already_reported: set[tuple[str, int, ModulePath]],
+) -> list[Diagnostic]:
     graphs: dict[str, _FolderGraph] = {}
     packages: dict[str, set[str]] = {}
-    for module_file in sorted(files, key=lambda f: f.rel_path):
+    for module_file, resolved in file_imports:
         source = module_file.module_parts
-        for found in _resolved_imports(module_file, index):
+        for found in resolved:
             if not found.at_load:
+                continue
+            if (module_file.rel_path, found.line, found.target) in already_reported:
                 continue
             shared = _shared_folder(source, found.target)
             folder = "/".join((module_file.import_root, *shared))
@@ -236,16 +268,12 @@ def check_file_loops(files: list[ModuleFile], unit_folder: str | None) -> list[D
                 found.target[depth], (module_file.rel_path, found.line)
             )
 
-    diagnostics: list[Diagnostic] = []
-    for folder, graph in sorted(graphs.items()):
-        starts = [INIT_NAME] if folder == unit_folder else sorted(graph)
-        for start in starts:
-            while (loop := _shortest_loop_through(graph, start)) is not None:
-                diagnostics.append(
-                    _loop_diagnostic(folder, loop, graph, packages.get(folder, set()))
-                )
-                del graph[loop[0]][loop[1]]
-    return diagnostics
+    return [
+        _loop_diagnostic(folder, group, graph, packages.get(folder, set()))
+        for folder, graph in sorted(graphs.items())
+        for group in _loop_groups(graph)
+        if folder != unit_folder or INIT_NAME in group
+    ]
 
 
 def _member_of(module_file: ModuleFile) -> str | None:
@@ -289,16 +317,15 @@ def _unlisted_members(
     return diagnostics
 
 
-def check_inner_orders(files: list[ModuleFile], layers: LayerSpec) -> list[Diagnostic]:
-    """Enforce `[layers.inside."<unit>".order]`: a member imports only lower members.
-
-    Members are the unit's direct children. Every import statement counts, as for
-    `[layers.order]`, and `[layers].allow_same_layer` applies here too.
-    """
-    index = _ModuleIndex(files)
+def _check_inner_orders(
+    file_imports: _FileImports, layers: LayerSpec
+) -> tuple[list[Diagnostic], set[tuple[str, int, ModulePath]]]:
+    """Return the inner-order findings and the `(path, line, target)` imports they report."""
     diagnostics: list[Diagnostic] = []
+    reported: set[tuple[str, int, ModulePath]] = set()
     members: dict[str, dict[str, str]] = {}
-    for module_file in sorted(files, key=lambda f: f.rel_path):
+    lower = "a lower or the same number" if layers.allow_same_layer else "a lower number"
+    for module_file, resolved in file_imports:
         inner = layers.inside.get(module_file.unit)
         member = _member_of(module_file)
         if inner is None or member is None:
@@ -309,23 +336,21 @@ def check_inner_orders(files: list[ModuleFile], layers: LayerSpec) -> list[Diagn
 
         depth = module_file.unit_depth
         rank = inner.order[member]
-        allowed = sorted(
-            other
-            for other, other_rank in inner.order.items()
-            if other != member
-            and (other_rank <= rank if layers.allow_same_layer else other_rank < rank)
-        )
-        reported: set[tuple[int, str]] = set()
-        for found in _resolved_imports(module_file, index):
+        seen: set[tuple[int, str]] = set()
+        for found in resolved:
             target = found.target
             if target[:depth] != module_file.module_parts[:depth] or len(target) <= depth:
                 continue
             other = target[depth]
-            if other == member or other not in inner.order or other in allowed:
+            if other == member or other not in inner.order:
                 continue
-            if (found.line, other) in reported:
+            other_rank = inner.order[other]
+            if other_rank < rank or (layers.allow_same_layer and other_rank == rank):
                 continue
-            reported.add((found.line, other))
+            reported.add((module_file.rel_path, found.line, target))
+            if (found.line, other) in seen:
+                continue
+            seen.add((found.line, other))
             diagnostics.append(
                 Diagnostic(
                     rule="RL005",
@@ -333,9 +358,8 @@ def check_inner_orders(files: list[ModuleFile], layers: LayerSpec) -> list[Diagn
                     line=found.line,
                     message=(
                         f"Inner order violation in unit '{module_file.unit}': '{member}' "
-                        f"(layer {rank}) cannot import '{other}' (layer "
-                        f"{inner.order[other]}); allowed imports: "
-                        f"{', '.join(allowed) or '(none)'}."
+                        f"(layer {rank}) cannot import '{other}' (layer {other_rank}); "
+                        f"a member may import only members with {lower}."
                     ),
                     fix=(
                         f"Remove or invert the import of '{other}' in "
@@ -344,4 +368,31 @@ def check_inner_orders(files: list[ModuleFile], layers: LayerSpec) -> list[Diagn
                     ),
                 )
             )
-    return [*_unlisted_members(members, layers.inside), *diagnostics]
+    return [*_unlisted_members(members, layers.inside), *diagnostics], reported
+
+
+def check_folder_imports(
+    files: list[ModuleFile], layers: LayerSpec, unit_folder: str | None
+) -> list[Diagnostic]:
+    """Check imports between the direct children of one folder; each file is parsed once.
+
+    With `[layers.inside."<unit>".order]`, a unit's direct children import only lower
+    members (errors). Every import statement counts, as for `[layers.order]`, and
+    `[layers].allow_same_layer` applies here too.
+
+    With `[layers].detect_cycles`, each group of modules and sub-packages of one folder
+    that import each other in a circle is one advice finding. Only imports that run when
+    the module is imported count: imports inside a function, under `if TYPE_CHECKING:`
+    and under `if __name__ == "__main__":` are left out, and so are imports the inner
+    order already reports. In `unit_folder`, whose children are the units, only groups
+    with `__init__.py` are reported; the unit loop check covers the rest.
+    """
+    index = _ModuleIndex(files)
+    file_imports = [
+        (module_file, _resolved_imports(module_file, index))
+        for module_file in sorted(files, key=lambda f: f.rel_path)
+    ]
+    diagnostics, reported = _check_inner_orders(file_imports, layers)
+    if layers.detect_cycles:
+        diagnostics.extend(_check_file_loops(file_imports, unit_folder, reported))
+    return diagnostics

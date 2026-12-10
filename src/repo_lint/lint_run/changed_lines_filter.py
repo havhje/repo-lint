@@ -196,6 +196,7 @@ def filter_diagnostics_for_diff(
     active_files = scope.active_files
     all_touched_files = scope.all_touched_files
     kept: list[Diagnostic] = []
+    moved = False
 
     for diag in diagnostics:
         norm_path = normalize_rel_path(diag.path)
@@ -211,6 +212,7 @@ def filter_diagnostics_for_diff(
                     other_line in scope.changed_lines.get(other_path, ())
                 ):
                     kept.append(replace(diag, path=other_path, line=other_line))
+                    moved = True
                     break
             continue
 
@@ -249,4 +251,6 @@ def filter_diagnostics_for_diff(
         ):
             kept.append(diag)
 
+    if moved:
+        kept.sort(key=lambda d: (d.rule, d.path, d.line, d.message))
     return kept

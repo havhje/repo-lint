@@ -273,6 +273,12 @@ def _parse_inner_orders(layers_table: dict[str, Any]) -> dict[str, InnerOrderSpe
                 raise ConfigError(
                     f"[{context}.order] keys in structure.toml must be non-empty strings."
                 )
+            if "." in member or "/" in member:
+                raise ConfigError(
+                    f"[{context}.order] key '{member}' in structure.toml must be the name of "
+                    "a direct child of the unit: a module without '.py' or a sub-package, "
+                    "one level deep."
+                )
             order[member] = _expect_int(rank, f"[{context}.order].{member}")
         inside[unit] = InnerOrderSpec(
             order=order,

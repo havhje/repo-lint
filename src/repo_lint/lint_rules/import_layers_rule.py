@@ -12,11 +12,7 @@ from repo_lint.data_models import (
     UnitImportEdge,
     UnitImportGraph,
 )
-from repo_lint.lint_rules.folder_imports_rule import (
-    ModuleFile,
-    check_file_loops,
-    check_inner_orders,
-)
+from repo_lint.lint_rules.folder_imports_rule import ModuleFile, check_folder_imports
 from repo_lint.lint_rules.public_interface_rule import (
     UnitImports,
     check_public_interface,
@@ -434,6 +430,10 @@ def _check_import_cycles(
                     "code both units need into a lower unit that each can import (or set "
                     "[layers].detect_cycles = false in structure.toml)."
                 ),
+                also_at=tuple(
+                    graph[source][target]
+                    for source, target in zip(cycle[1:], cycle[2:], strict=False)
+                ),
             )
         )
         del graph[cycle[0]][cycle[1]]
@@ -573,10 +573,7 @@ def check_rl005(root: Path, spec: StructureSpec | None) -> list[Diagnostic]:
 
     if layers.detect_cycles or layers.inside:
         module_files = _folder_module_files(root, effective_spec, unit_files, pkg_name)
-        if layers.detect_cycles:
-            unit_folder = f"src/{pkg_name}" if pkg_name is not None else None
-            diagnostics.extend(check_file_loops(module_files, unit_folder))
-        if layers.inside:
-            diagnostics.extend(check_inner_orders(module_files, layers))
+        unit_folder = f"src/{pkg_name}" if pkg_name is not None else None
+        diagnostics.extend(check_folder_imports(module_files, layers, unit_folder))
 
     return diagnostics

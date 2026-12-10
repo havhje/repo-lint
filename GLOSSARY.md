@@ -25,8 +25,16 @@ A vague, non-domain file stem or directory name (such as `utils`, `helpers`, `co
 _Avoid_: Bad name, generic file.
 
 **Layer boundary**:
-A declarative import constraint in `[layers]` specifying which sibling packages or subpackages a module is permitted to import, preventing circular or upward dependencies. `[layers.inside."<unit>".order]` declares the same kind of order for the direct children of one unit.
+A declarative import constraint in `[layers]` specifying which sibling packages or subpackages a module is permitted to import, preventing circular or upward dependencies.
 _Avoid_: Import whitelist.
+
+**Inner order**:
+The order a unit declares for its own direct children, its **members** (modules and sub-packages), in `[layers.inside."<unit>".order]`: a member imports only members with a lower number. `RL005` reports an upward import as an inner order violation.
+_Avoid_: Sub-layers, nested layers.
+
+**File loop**:
+An import loop between modules in one folder: a group of modules and sub-packages that sit directly in the same folder and import each other in a circle. `RL005` reports one per group at **finding level** `advice`; a loop between units stays an error.
+_Avoid_: Circular dependency, cycle.
 
 **Public interface**:
 The front door of a unit: the unit's own module (`__init__.py` of a subpackage, or the module itself for a top-level module unit) and the names it offers, which are those in its `__all__`, or without a readable `__all__` its top-level names that do not start with an underscore. With `[layers].public_only = true`, other units import only through it; inner modules listed in `[layers.public]` are deliberate exceptions.

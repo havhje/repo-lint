@@ -328,3 +328,176 @@ def test_diff_reports_a_file_loop_at_its_first_import_when_that_line_changed(
     assert [(d["path"], d["line"]) for d in payload["diagnostics"]] == [
         ("src/app/core_logic/alpha_part.py", 2)
     ]
+
+
+@pytest.mark.parametrize(
+    "back_import",
+    ["from . import __version__", "import app.core_logic", "from app.core_logic import *"],
+)
+def test_loop_through_init_offers_moving_the_name_out_of_init(
+    tmp_path: Path, back_import: str
+) -> None:
+    _write(
+        tmp_path,
+        "src/app/core_logic/__init__.py",
+        "__version__ = '1'\nfrom .cli_part import main\n",
+    )
+    _write(tmp_path, "src/app/core_logic/cli_part.py", f"{back_import}\n")
+
+    findings = _rl005(tmp_path)
+
+    assert [(f.path, f.line) for f in findings] == [("src/app/core_logic/__init__.py", 2)]
+    assert "__init__ -> cli_part -> __init__" in findings[0].message
+    assert (
+        "or move the name out of __init__.py into its own module that both import"
+        in findings[0].fix
+    )
+    assert "src/app/core_logic/cli_part.py:1" in findings[0].fix
+
+
+def test_imports_under_a_main_guard_do_not_form_a_file_loop(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        "src/app/core_logic/alpha_part.py",
+        'if __name__ == "__main__":\n    from app.core_logic.beta_part import go\n',
+    )
+    _write(tmp_path, "src/app/core_logic/beta_part.py", "from app.core_logic import alpha_part\n")
+
+    assert _rl005(tmp_path) == []
+
+
+def test_show_advice_false_hides_the_file_loop(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _two_file_loop(tmp_path)
+    _write(tmp_path, "structure.toml", "[lint]\nshow_advice = false\n")
+
+    assert _rl005(tmp_path) == []
+    assert main(["--all", "--rules", "RL005", "--root", str(tmp_path)]) == 0
+    assert "0 findings" in capsys.readouterr().out
+
+
+def _loop_with_a_tail(root: Path) -> None:
+    _write(root, "src/app/core_logic/a_mod.py", "from app.core_logic import b_mod\n")
+    _write(
+        root,
+        "src/app/core_logic/b_mod.py",
+        "from app.core_logic import a_mod\nfrom app.core_logic import c_mod\n",
+    )
+    _write(root, "src/app/core_logic/c_mod.py", "import json\n")
+
+
+def test_a_loop_that_shares_an_import_with_another_loop_is_one_group(tmp_path: Path) -> None:
+    _loop_with_a_tail(tmp_path)
+    assert ["a_mod -> b_mod -> a_mod" in f.message for f in _rl005(tmp_path)] == [True]
+
+    _write(tmp_path, "src/app/core_logic/c_mod.py", "import json\nfrom . import a_mod\n")
+
+    findings = _rl005(tmp_path)
+
+    assert len(findings) == 1
+    assert (findings[0].path, findings[0].line) == ("src/app/core_logic/a_mod.py", 1)
+    assert findings[0].message == (
+        "Import loop between modules in src/app/core_logic/: "
+        "a_mod, b_mod and c_mod import each other in a circle "
+        "(src/app/core_logic/a_mod.py:1 imports b_mod, "
+        "src/app/core_logic/b_mod.py:1 imports a_mod, "
+        "src/app/core_logic/b_mod.py:2 imports c_mod, "
+        "src/app/core_logic/c_mod.py:2 imports a_mod). "
+        "Modules in one folder must not import each other in a circle."
+    )
+    assert (
+        "or merge src/app/core_logic/a_mod.py, src/app/core_logic/b_mod.py and "
+        "src/app/core_logic/c_mod.py;" in findings[0].fix
+    )
+
+
+def test_diff_reports_a_new_loop_that_shares_an_import_with_an_old_loop(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _loop_with_a_tail(tmp_path)
+    _commit_base(tmp_path)
+    assert _diff_json(tmp_path, capsys)["total"] == 0
+
+    _write(tmp_path, "src/app/core_logic/c_mod.py", "import json\nfrom . import a_mod\n")
+
+    payload = _diff_json(tmp_path, capsys)
+
+    assert [(d["path"], d["line"]) for d in payload["diagnostics"]] == [
+        ("src/app/core_logic/c_mod.py", 2)
+    ]
+    assert "a_mod, b_mod and c_mod import each other" in payload["diagnostics"][0]["message"]
+
+
+def test_two_loops_through_one_module_are_one_group_of_three(tmp_path: Path) -> None:
+    _write(tmp_path, "src/app/core_logic/a_mod.py", "from . import b_mod\nfrom . import c_mod\n")
+    _write(tmp_path, "src/app/core_logic/b_mod.py", "from . import a_mod\n")
+    _write(tmp_path, "src/app/core_logic/c_mod.py", "from . import a_mod\n")
+
+    findings = _rl005(tmp_path)
+
+    assert len(findings) == 1
+    assert "a_mod, b_mod and c_mod import each other in a circle" in findings[0].message
+
+
+def test_two_separate_groups_in_one_folder_are_two_findings(tmp_path: Path) -> None:
+    for first, second in (("a_mod", "b_mod"), ("c_mod", "d_mod")):
+        _write(tmp_path, f"src/app/core_logic/{first}.py", f"from . import {second}\n")
+        _write(tmp_path, f"src/app/core_logic/{second}.py", f"from . import {first}\n")
+    _write(tmp_path, "src/app/core_logic/b_mod.py", "from . import a_mod, c_mod\n")
+
+    findings = _rl005(tmp_path)
+
+    assert [(f.path, f.line) for f in findings] == [
+        ("src/app/core_logic/a_mod.py", 1),
+        ("src/app/core_logic/c_mod.py", 1),
+    ]
+    assert "a_mod -> b_mod -> a_mod" in findings[0].message
+    assert "c_mod -> d_mod -> c_mod" in findings[1].message
+
+
+def test_findings_that_differ_only_in_also_at_are_equal() -> None:
+    first = Diagnostic(rule="RL005", path="a.py", line=1, message="m", fix="f")
+    second = Diagnostic(
+        rule="RL005", path="a.py", line=1, message="m", fix="f", also_at=(("b.py", 2),)
+    )
+
+    assert first == second
+
+
+def test_diff_reports_a_unit_loop_closed_on_another_line(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write(tmp_path, "src/app/one_unit/first_mod.py", "from app.two_unit import thing\n")
+    _write(tmp_path, "src/app/two_unit/__init__.py", "import json\n")
+    _commit_base(tmp_path)
+    _write(tmp_path, "src/app/two_unit/__init__.py", "import json\nfrom app import one_unit\n")
+
+    payload = _diff_json(tmp_path, capsys)
+
+    assert [(d["path"], d["line"], d["level"]) for d in payload["diagnostics"]] == [
+        ("src/app/two_unit/__init__.py", 2, "error")
+    ]
+    assert payload["diagnostics"][0]["message"] == (
+        "Import loop between units: one_unit -> two_unit -> one_unit. "
+        "Units must form a one-way chain."
+    )
+
+
+def test_diff_output_stays_sorted_after_a_finding_moves_to_a_changed_line(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write(tmp_path, "src/app/core_logic/a_mod.py", "from . import z_mod\n")
+    _write(tmp_path, "src/app/core_logic/z_mod.py", "import json\n")
+    _write(tmp_path, "src/app/core_logic/m_mod.py", "import json\n")
+    _write(tmp_path, "src/app/core_logic/n_mod.py", "from . import m_mod\n")
+    _commit_base(tmp_path)
+    _write(tmp_path, "src/app/core_logic/z_mod.py", "import json\nfrom . import a_mod\n")
+    _write(tmp_path, "src/app/core_logic/m_mod.py", "import json\nfrom . import n_mod\n")
+
+    payload = _diff_json(tmp_path, capsys)
+
+    assert [(d["path"], d["line"]) for d in payload["diagnostics"]] == [
+        ("src/app/core_logic/m_mod.py", 2),
+        ("src/app/core_logic/z_mod.py", 2),
+    ]

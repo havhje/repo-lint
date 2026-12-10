@@ -82,7 +82,7 @@ def test_upward_import_between_sub_packages_is_an_error(tmp_path: Path) -> None:
             line=4,
             message=(
                 "Inner order violation in unit 'core_logic': 'low_part' (layer 0) cannot "
-                "import 'mid_part' (layer 1); allowed imports: (none)."
+                "import 'mid_part' (layer 1); a member may import only members with a lower number."
             ),
             fix=(
                 "Remove or invert the import of 'mid_part' in "
@@ -108,8 +108,8 @@ def test_relative_upward_import_from_inside_a_sub_package(tmp_path: Path) -> Non
 
     assert [(f.path, f.line) for f in findings] == [("src/app/core_logic/mid_part/work_mod.py", 2)]
     assert (
-        "'mid_part' (layer 1) cannot import 'top_part' (layer 2); allowed imports: low_part."
-        in findings[0].message
+        "'mid_part' (layer 1) cannot import 'top_part' (layer 2); "
+        "a member may import only members with a lower number." in findings[0].message
     )
 
 
@@ -361,3 +361,103 @@ def test_map_json_carries_the_inner_order(
             "inside": [{"member": "a_part", "rank": 0}],
         },
     ]
+
+
+def test_same_layer_wording_when_allow_same_layer_is_on(tmp_path: Path) -> None:
+    _layered_unit(
+        tmp_path,
+        INNER_ORDER_TOML.replace('package = "app"', 'package = "app"\nallow_same_layer = true'),
+    )
+    _write(tmp_path, "src/app/core_logic/low_part.py", "def late():\n    from . import top_part\n")
+
+    findings = _rl005(tmp_path)
+
+    assert len(findings) == 1
+    assert findings[0].message.endswith(
+        "a member may import only members with a lower or the same number."
+    )
+
+
+def test_inner_order_violation_in_a_file_loop_is_reported_once(tmp_path: Path) -> None:
+    _layered_unit(tmp_path)
+    _write(tmp_path, "src/app/core_logic/low_part.py", "from app.core_logic import top_part\n")
+
+    findings = _rl005(tmp_path)
+
+    assert [(f.path, f.line, f.level) for f in findings] == [
+        ("src/app/core_logic/low_part.py", 1, LEVEL_ERROR)
+    ]
+    assert findings[0].message.startswith("Inner order violation")
+
+
+@pytest.mark.parametrize("member_key", ['"low.py"', '"a/b"', '"sub.inner"'])
+def test_member_keys_with_a_dot_or_slash_are_config_errors(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], member_key: str
+) -> None:
+    _write(
+        tmp_path,
+        "structure.toml",
+        f'[layers]\npackage = "app"\n\n[layers.inside."core_logic".order]\n{member_key} = 0\n',
+    )
+    _write(tmp_path, "src/app/core_logic/low_part.py", "X = 1\n")
+
+    assert main(["--all", "--rules", "RL005", "--root", str(tmp_path)]) == 2
+    err = capsys.readouterr().err
+    assert f"'{member_key.strip(chr(34))}'" in err
+    assert '[layers.inside."core_logic".order]' in err
+    assert "without '.py'" in err
+    assert "one level deep" in err
+
+
+def test_map_lines_up_two_digit_inner_numbers_and_names_the_inside_table_alone(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write(
+        tmp_path,
+        "structure.toml",
+        '[layers.inside."core_logic".order]\nlow_part = 0\ntop_part = 10\n',
+    )
+    _write(tmp_path, "src/app/core_logic/low_part.py", "X = 1\n")
+
+    assert main(["--map", "--root", str(tmp_path)]) == 0
+    lines = capsys.readouterr().out.splitlines()
+
+    start = lines.index(
+        'Inner orders ([layers.inside."<unit>".order]; a member may import only members '
+        "listed below it):"
+    )
+    assert lines[start + 1 : start + 4] == [
+        "  -  core_logic",
+        "       10  top_part",
+        "        0  low_part",
+    ]
+    assert not any("[layers.order]" in line for line in lines)
+
+
+def test_map_indents_the_inner_order_under_a_two_digit_unit_number(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _layered_unit(tmp_path, INNER_ORDER_TOML.replace("core_logic = 1", "core_logic = 10"))
+
+    assert main(["--map", "--root", str(tmp_path)]) == 0
+    lines = capsys.readouterr().out.splitlines()
+
+    start = lines.index("  10  core_logic \u2014 The work.")
+    assert lines[start + 1 : start + 4] == [
+        "        2  top_part",
+        "        1  mid_part",
+        "        0  low_part",
+    ]
+
+
+def test_short_map_does_not_show_inner_orders(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _layered_unit(tmp_path)
+
+    assert main(["--map", "--short", "--root", str(tmp_path)]) == 0
+    output = capsys.readouterr().out
+
+    assert "core_logic/" in output
+    assert "top_part" not in output
+    assert "low_part" not in output
