@@ -154,6 +154,29 @@ require_purpose = false
     assert [d.path for d in diags] == ["src/pkg/lone_part"]
 
 
+def test_top_level_folder_fix_names_another_directory(tmp_path: Path) -> None:
+    _write_repo(
+        tmp_path,
+        """
+[roots]
+allowed = ["scripts"]
+
+[roots.purpose]
+scripts = "Maintenance scripts."
+
+[defaults]
+min_files_per_code_dir = 2
+""",
+        ["scripts/sync_data.sh"],
+    )
+    diags = run_rules(tmp_path, selected_rules=["RL001"])
+    assert [d.path for d in diags] == ["scripts"]
+    assert diags[0].fix == (
+        "Merge 'scripts' into another directory, move related modules into 'scripts', "
+        'or set min_files in [dirs."scripts"] in structure.toml.'
+    )
+
+
 def test_cap_message_offers_three_fixes_in_order(tmp_path: Path) -> None:
     _write_repo(
         tmp_path,
@@ -218,3 +241,49 @@ def test_map_shows_the_minimum_only_when_set_above_one(tmp_path: Path) -> None:
         "(code files per implementation dir, excluding __init__.py and tests/docs/data/assets)"
     )
     assert "    lone_part/ [min_files=1] — A folder holding one module." in lines
+
+
+@pytest.mark.parametrize(
+    ("bad_toml", "expected_parts"),
+    [
+        (
+            "[defaults]\nmin_files_per_code_dir = 5\nmax_files_per_code_dir = 4\n",
+            ["[defaults]", "min_files_per_code_dir = 5", "max_files_per_code_dir = 4"],
+        ),
+        (
+            '[dirs."src/pkg"]\nmin_files = 20\nmax_files = 3\n',
+            ['[dirs."src/pkg"]', "min_files = 20", "max_files = 3"],
+        ),
+        (
+            '[dirs."src/pkg"]\nmin_files = 11\n',
+            ['[dirs."src/pkg"]', "min_files = 11", "[defaults].max_files_per_code_dir = 10"],
+        ),
+        (
+            '[defaults]\nmin_files_per_code_dir = 3\n\n[dirs."src/pkg"]\nmax_files = 2\n',
+            ['[dirs."src/pkg"]', "[defaults].min_files_per_code_dir = 3", "max_files = 2"],
+        ),
+    ],
+)
+def test_minimum_above_maximum_is_a_config_error(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    bad_toml: str,
+    expected_parts: list[str],
+) -> None:
+    (tmp_path / "structure.toml").write_text(bad_toml, encoding="utf-8")
+    with pytest.raises(ConfigError):
+        load_structure_spec(tmp_path)
+    assert main(["--all", "--root", str(tmp_path)]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("Error: ")
+    assert "structure.toml" in err
+    for part in expected_parts:
+        assert part in err
+
+
+def test_minimum_equal_to_maximum_is_accepted(tmp_path: Path) -> None:
+    (tmp_path / "structure.toml").write_text(
+        '[defaults]\nmin_files_per_code_dir = 2\n\n[dirs."src/pkg"]\nmax_files = 2\n',
+        encoding="utf-8",
+    )
+    assert load_structure_spec(tmp_path) is not None

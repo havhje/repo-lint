@@ -213,6 +213,31 @@ def _parse_dirs(dirs_table: dict[str, Any]) -> dict[str, DirSpec]:
     return dirs
 
 
+def _check_min_not_above_max(
+    dirs: dict[str, DirSpec], default_min: int, default_max: int
+) -> None:
+    if default_min > default_max:
+        raise ConfigError(
+            f"[defaults] in structure.toml cannot be satisfied: min_files_per_code_dir = "
+            f"{default_min} is greater than max_files_per_code_dir = {default_max}."
+        )
+    for path, dspec in dirs.items():
+        low = dspec.min_files if dspec.min_files is not None else default_min
+        high = dspec.max_files if dspec.max_files is not None else default_max
+        if low <= high:
+            continue
+        low_name = (
+            "min_files" if dspec.min_files is not None else "[defaults].min_files_per_code_dir"
+        )
+        high_name = (
+            "max_files" if dspec.max_files is not None else "[defaults].max_files_per_code_dir"
+        )
+        raise ConfigError(
+            f'[dirs."{path}"] in structure.toml cannot be satisfied: {low_name} = {low} '
+            f"is greater than {high_name} = {high}."
+        )
+
+
 def _parse_layers(layers_table: dict[str, Any]) -> LayerSpec:
     package = (
         _expect_str(layers_table["package"], "[layers].package")
@@ -357,6 +382,7 @@ def load_structure_spec(root: Path) -> StructureSpec | None:
         code_extensions = (".py", ".lua", ".ts", ".js", ".typ", ".sh")
 
     dirs = _parse_dirs(_expect_table(raw, "dirs", "dirs"))
+    _check_min_not_above_max(dirs, min_files_per_code_dir, max_files_per_code_dir)
 
     layout_table = _expect_table(raw, "layout", "layout")
     allow_root_files = (
