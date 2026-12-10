@@ -21,7 +21,7 @@ jobs:
       - name: Ruff lint
         run: uv run ruff check .
       - name: Type check
-        run: uv run ty check src
+        run: uv run ty check
       - name: Run tests
         run: uv run pytest -q
       - name: Self-check repository structure
