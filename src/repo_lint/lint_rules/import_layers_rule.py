@@ -12,7 +12,15 @@ from repo_lint.data_models import (
     UnitImportEdge,
     UnitImportGraph,
 )
-from repo_lint.lint_rules.folder_imports_rule import ModuleFile, check_folder_imports
+from repo_lint.lint_rules.folder_imports_rule import (
+    ImportGraph,
+    ModuleFile,
+    check_folder_imports,
+    group_imports,
+    join_names,
+    join_shown_imports,
+    loop_groups,
+)
 from repo_lint.lint_rules.public_interface_rule import (
     UnitImports,
     check_public_interface,
@@ -324,7 +332,7 @@ def _check_undeclared_units(
     ]
 
 
-def _find_cycle(graph: dict[str, dict[str, tuple[str, int]]]) -> list[str] | None:
+def _find_cycle(graph: ImportGraph) -> list[str] | None:
     """Return one import loop as `[a, b, ..., a]`, chosen deterministically, or None."""
     done: set[str] = set()
 
@@ -394,13 +402,46 @@ def build_unit_import_graph(root: Path, spec: StructureSpec) -> UnitImportGraph:
     )
 
 
+def _tangled_group_diagnostic(
+    group: list[str], edges: list[tuple[str, str, tuple[str, int]]]
+) -> Diagnostic:
+    """Return the finding for a group of units whose import circles share an import."""
+    names = join_names(group)
+    imports = join_shown_imports(
+        [f"{path}:{line} imports {target}" for _, target, (path, line) in edges]
+    )
+    places = [place for _, _, place in edges]
+    return Diagnostic(
+        rule="RL005",
+        path=places[0][0],
+        line=places[0][1],
+        message=(
+            f"Import loop between units: {names} import each other in a circle "
+            f"({imports}). Units must form a one-way chain."
+        ),
+        fix=(
+            f"Choose an order for {names}, lowest first, and remove each import between "
+            "them where a lower unit imports a higher one, or move the code they share into "
+            "a lower unit that each can import (or set [layers].detect_cycles = false in "
+            "structure.toml)."
+        ),
+        also_at=tuple(places[1:]),
+    )
+
+
 def _check_import_cycles(
     unit_files: list[_SourceUnitFile],
     pkg_name: str | None,
     layers: LayerSpec,
     declared_units: set[str],
 ) -> list[Diagnostic]:
-    graph: dict[str, dict[str, tuple[str, int]]] = {}
+    """Return one finding per group of units that import each other in a circle.
+
+    A group that is one simple circle keeps the arrow form and names the import to remove.
+    A group with more imports than members holds several circles that share an import, so
+    its finding lists the members and the imports between them instead.
+    """
+    graph: ImportGraph = {}
     for source_file, node, target_unit in _iter_unit_imports(unit_files, pkg_name, layers):
         if (
             source_file.unit in declared_units
@@ -414,8 +455,19 @@ def _check_import_cycles(
         )
 
     diagnostics: list[Diagnostic] = []
+    tangled_group_of: dict[str, list[str]] = {}
+    for group in loop_groups(graph):
+        edges = group_imports(group, graph)
+        if len(edges) > len(group):
+            diagnostics.append(_tangled_group_diagnostic(group, edges))
+            tangled_group_of.update(dict.fromkeys(group, group))
+
     while (cycle := _find_cycle(graph)) is not None:
         rel_path, lineno = graph[cycle[0]][cycle[1]]
+        if cycle[0] in tangled_group_of:
+            # One circle of a group that is already reported as a whole.
+            del graph[cycle[0]][cycle[1]]
+            continue
         diagnostics.append(
             Diagnostic(
                 rule="RL005",
