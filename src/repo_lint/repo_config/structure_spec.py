@@ -329,6 +329,12 @@ def _parse_dirs(dirs_table: dict[str, Any]) -> dict[str, DirSpec]:
                     f"{', '.join(contradicting)} or naming = false."
                 )
 
+        children_need_purpose = (
+            _expect_bool(raw_entry["children_need_purpose"], f"{ctx}.children_need_purpose")
+            if "children_need_purpose" in raw_entry
+            else None
+        )
+
         dirs[norm_path] = DirSpec(
             path=norm_path,
             purpose=purpose,
@@ -341,6 +347,7 @@ def _parse_dirs(dirs_table: dict[str, Any]) -> dict[str, DirSpec]:
             subdir_pattern=subdir_pattern,
             code_case=code_case,
             naming=naming,
+            children_need_purpose=children_need_purpose,
         )
     return dirs
 
@@ -745,8 +752,29 @@ def is_declared_router(dspec: DirSpec | None) -> bool:
     return dspec is not None and (dspec.role == "router" or not dspec.allow_files)
 
 
+def _purpose_switch_above(parts: list[str], spec: StructureSpec) -> bool | None:
+    """Return what `children_need_purpose` says about the folder `parts`, or None for no say.
+
+    The folder's parent decides when it sets the key. Otherwise the nearest folder further
+    up that sets it counts only when it says false: false covers the whole subtree, true
+    only the folder's direct subfolders.
+    """
+    for depth in range(len(parts) - 1, 0, -1):
+        dspec = spec.dirs.get("/".join(parts[:depth]))
+        if dspec is None or dspec.children_need_purpose is None:
+            continue
+        if depth == len(parts) - 1:
+            return dspec.children_need_purpose
+        return False if dspec.children_need_purpose is False else None
+    return None
+
+
 def is_governed_structural_dir(rel: str, spec: StructureSpec, *, root: Path) -> bool:
-    """Return True if `rel` is a governed directory requiring a 1-line `purpose`."""
+    """Return True if `rel` is a governed directory requiring a 1-line `purpose`.
+
+    `children_need_purpose` on a `[dirs."<path>"]` entry above the folder wins over the
+    root's depth and the router rule; folders named `tests` or `docs` stay exempt.
+    """
     norm = normalize_rel_path(rel)
     if not norm or is_excluded(norm, spec):
         return False
@@ -762,6 +790,10 @@ def is_governed_structural_dir(rel: str, spec: StructureSpec, *, root: Path) -> 
 
     if depth == 1:
         return True
+
+    switch = _purpose_switch_above(parts, spec)
+    if switch is not None:
+        return switch
 
     parent_rel = "/".join(parts[:-1])
     parent_is_router = is_declared_router(spec.dirs.get(parent_rel))

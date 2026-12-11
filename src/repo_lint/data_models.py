@@ -85,6 +85,7 @@ class DirSpec:
     subdir_pattern: str | None = None
     code_case: str | None = None
     naming: bool | None = None
+    children_need_purpose: bool | None = None
 
 
 @dataclass(frozen=True)

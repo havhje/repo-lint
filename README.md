@@ -131,7 +131,7 @@ The JSON map is a subset of the text map: it does not yet carry defaults, facets
 
 | Rule | Title | What it checks |
 |---|---|---|
-| `RL001` | Structure specification, router boundaries, and anti-flatness cap | Flags unauthorized top-level directories outside `[roots].allowed`, loose files or unauthorized subdirectories inside **router directories**, missing 1-line `purpose` on governed directories, implementation directories exceeding the **anti-flatness cap** (`max_files_per_code_dir`, default `10`; the fix offers merging pass-through modules, splitting into a named sub-package, or setting `max_files`), and, when `min_files_per_code_dir` is above its default of `1`, code directories with fewer code files than that minimum and no sub-directory with code (**router directories**, directories that only hold sub-directories, and directories without code files are exempt; the fix offers merging the folder into its parent, moving related modules into it, or setting `min_files`). Under `--diff` the minimum is reported when the change adds or removes code files in or under the folder: an untouched old one-file folder stays quiet, and a touched folder that is still below the minimum is reported. A root that holds a single script needs `min_files = 1`. A minimum above the maximum for the same directory is a configuration error. Silent no-op when `structure.toml` is absent. |
+| `RL001` | Structure specification, router boundaries, and anti-flatness cap | Flags unauthorized top-level directories outside `[roots].allowed`, loose files or unauthorized subdirectories inside **router directories**, missing 1-line `purpose` on governed directories (which folders are governed follows the root's depth, the router rule, and `children_need_purpose` on a folder, see [Which folders need a purpose](#which-folders-need-a-purpose-rl001)), implementation directories exceeding the **anti-flatness cap** (`max_files_per_code_dir`, default `10`; the fix offers merging pass-through modules, splitting into a named sub-package, or setting `max_files`), and, when `min_files_per_code_dir` is above its default of `1`, code directories with fewer code files than that minimum and no sub-directory with code (**router directories**, directories that only hold sub-directories, and directories without code files are exempt; the fix offers merging the folder into its parent, moving related modules into it, or setting `min_files`). Under `--diff` the minimum is reported when the change adds or removes code files in or under the folder: an untouched old one-file folder stays quiet, and a touched folder that is still below the minimum is reported. A root that holds a single script needs `min_files = 1`. A minimum above the maximum for the same directory is a configuration error. Silent no-op when `structure.toml` is absent. |
 | `RL002` | Root and package layout hygiene | Flags loose `.py` or `.db` files at repository root (unless listed in `[layout].allow_root_files`) and verifies declared `[layout].package_roots` contain `pyproject.toml`, `src/`, `tests/`, and no loose `.py` files directly inside the package root. `[layout].package_root_banned_files` adds file name patterns for other loose files that may not sit there (`TODO*`, `*.lua`); the fix is to move the file under `src/`, `tests/` or `docs/`, or delete it. |
 | `RL003` | `AGENTS.md` and `CLAUDE.md` parity and file references | Ensures every `CLAUDE.md` has a sibling `AGENTS.md` and is either a valid symlink to `AGENTS.md` or a regular file containing `@AGENTS.md`. Also reports, at level `advice`, references in every `AGENTS.md` (and in a regular-file `CLAUDE.md`) that point to a missing file: relative Markdown links (`[text](path)`, `![alt](path)`, `[id]: path`) and backticked relative file paths, which need a folder part and a file extension (`docs/agents/domain.md`). A target counts as present when it exists beside the document or at the repository root. Not checked: URLs, `#anchors` (a `path#anchor` link checks only the path), absolute and `~` paths, globs (`*`, `?`, `[]`), placeholders (`<name>`, `{name}`, `$VAR`), code spans with spaces (commands such as `uv run pytest tests/x.py`), fenced code blocks, folder-only code spans (`docs/adr/`), bare file names (`conftest.py`), and `path:line` pointers. The finding names the document line, the missing path, and the fix: update the reference to the file's current path or remove it. Under `--diff` it is reported when the document changed or when the change deleted the target. |
 | `RL004` | Python comment hygiene | Tokenizes Python comments (`tokenize.COMMENT`, ignoring strings/docstrings) and flags decorative `# ----`/`# ====`/`# ####` banners, bare `# noqa` without explicit rule codes, bare `# type: ignore` / `# ty: ignore` without an error code (the fix names `# type: ignore[code]` / `# ty: ignore[code]`), and untracked `# HACK`/`# FIXME`/`# TEMPORARY` comments lacking `#<num>` or a URL. It also flags a PEP 723 `# /// script` block in a Python file under a source root (`[lint].source_paths`, by default `src` and `packages/*/src`, plus `<package root>/src` for each `[layout].package_roots` entry): a package takes its dependencies from `pyproject.toml`, so the fix is to remove the block and declare them in the nearest `pyproject.toml`; standalone scripts outside the source roots are left alone. Finally it reports **commented-out code** at level `advice`: a full-line comment, or a run of consecutive full-line comments, whose text parses as Python statements (imports, assignments, calls, `return`/`raise`/`del`/`assert`, and compound statements such as `def`, `if`, `for`). Prose that happens to parse is not reported: single words and names, a few plain words (`return early`), `Note: text` annotations, `Word (text)`, `TODO(name)`, and bullets. Shebangs, encoding lines, tool pragmas (`# type:`, `# ty:`, `# noqa`, `# fmt:`, `# pylint:`, `# isort:`, `# pragma:` and similar) and PEP 723 `# /// <type>` blocks are never read as code. One finding covers a whole block; under `--diff` it is reported when any of its lines changed. |
@@ -223,6 +223,10 @@ min_files = 1                  # overrides [defaults].min_files_per_code_dir
 file_pattern = "^[a-z][a-z0-9_]*_adapter\\.py$"
 subdir_pattern = "^[a-z][a-z0-9_]*$"
 
+[dirs."src/my_pkg/engines"]
+purpose = "One sub-package per engine."
+children_need_purpose = true   # RL001: every direct subfolder needs a purpose (false: none below)
+
 [dirs."scripts"]
 purpose = "Scripts run by path, never imported."
 code_case = "kebab-case"       # RL007: case for the names inside this folder (its subtree)
@@ -308,6 +312,46 @@ require_all_units = true       # every module and sub-package of the unit must b
 report_store = 0
 report_builder = 1
 ```
+
+### Which folders need a purpose (`RL001`)
+
+With `[defaults].require_purpose = true` (the default), `RL001` reports a **governed** folder that has no 1-line `purpose`. Which folders are governed is decided per root, with one switch per folder on top:
+
+| Where | Governed folders |
+|---|---|
+| Every root in `[roots].allowed` | The root itself and its direct subfolders |
+| `src/` | Also one level further down (`src/<pkg>/<unit>`) |
+| A root with packages (`packages/<name>/src/...`) | The package folder, and the two levels under its `src/` |
+| `tests/` | Only the root itself |
+| A root listed in `[roots.purpose_depth]` | Every folder down to that depth, counted from the root (the root is `1`) |
+| Below a **router directory** | Its direct subfolders too. Not under `tests/`; under a root with a `purpose_depth`, only for a router at that depth |
+
+Folders named `tests` or `docs` below a root never need a purpose.
+
+One depth per root does not fit a root where one branch holds real sub-units and a sibling branch holds resource folders at the same depth. `children_need_purpose` on `[dirs."<path>"]` says it per folder, and wins over the root's depth and the router rule:
+
+| Value | Effect |
+|---|---|
+| `true` | Every direct subfolder of the folder needs a purpose, however deep the folder sits. |
+| `false` | No folder below it needs a purpose, at any depth. |
+
+```toml
+[dirs."src/my_pkg/engines"]
+purpose = "One sub-package per engine."
+children_need_purpose = true    # src/my_pkg/engines/<engine> must state a purpose
+
+[dirs."docs"]
+purpose = "Documentation router."
+role = "router"
+children_need_purpose = false   # the topic folders under docs/ need none
+```
+
+- `true` reaches one level: for the level below that, set it on the subfolder too.
+- `false` covers the whole subtree. A folder further down that sets `true` turns the check back on for its own direct subfolders; below those, the root's depth decides again.
+- The switch says nothing about the folder itself: the folder above it decides that.
+- It only changes the purpose check. The file caps, router rules and every other rule still see the folders.
+- `repo-lint --map` (also `--short`) shows the switch on the folder's line, `[children_need_purpose=true]`; `--map --json` adds `"children_need_purpose"` to that folder's entry.
+- A value that is not a boolean exits `2`.
 
 ### Ruff rules for the diff check (`--check-ruff-diff`)
 
