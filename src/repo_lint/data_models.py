@@ -127,6 +127,7 @@ class StructureSpec:
     dirs: dict[str, DirSpec] = field(default_factory=dict)
     allow_root_files: frozenset[str] = frozenset()
     package_roots: tuple[str, ...] = ()
+    package_root_banned_files: tuple[str, ...] = ()
     exclude: tuple[str, ...] = ()
     respect_gitignore: bool = True
     include_dot_dirs: tuple[str, ...] = ()

@@ -148,3 +148,76 @@ def test_self_dogfood_rl002_passes_with_zero_findings(capsys: pytest.CaptureFixt
     payload = json.loads(captured.out)
     assert payload["total"] == 0
     assert payload["counts"] == {"RL002": 0}
+
+
+def test_rl002_package_root_banned_files_flags_matching_loose_files(tmp_path: Path) -> None:
+    _write_toml(
+        tmp_path,
+        """
+        [roots]
+        allowed = ["packages"]
+
+        [layout]
+        package_roots = ["packages/*"]
+        package_root_banned_files = ["TODO*", "*.lua"]
+
+        [lint]
+        exclude = ["packages/core/excluded.lua"]
+        """,
+    )
+    core = tmp_path / "packages" / "core"
+    (core / "src" / "core").mkdir(parents=True)
+    (core / "tests").mkdir()
+    (core / "pyproject.toml").write_text("[project]\nname = 'core'\n", encoding="utf-8")
+    (core / "README.md").write_text("# Core\n", encoding="utf-8")
+    (core / "TODO.md").write_text("- later\n", encoding="utf-8")
+    (core / "run_once.lua").write_text("print('hi')\n", encoding="utf-8")
+    (core / "bootstrap.py").write_text("x = 1\n", encoding="utf-8")
+    # Not reported: other case, excluded, dot-file, and files deeper in the package.
+    (core / "todo.txt").write_text("- later\n", encoding="utf-8")
+    (core / "excluded.lua").write_text("print('hi')\n", encoding="utf-8")
+    (core / ".TODO").write_text("- later\n", encoding="utf-8")
+    (core / "src" / "core" / "TODO.md").write_text("- later\n", encoding="utf-8")
+    (core / "src" / "core" / "filter_rows.lua").write_text("print('hi')\n", encoding="utf-8")
+
+    diags = run_rules(tmp_path, selected_rules=["RL002"])
+    assert [(d.path, d.line) for d in diags] == [
+        ("packages/core/TODO.md", 1),
+        ("packages/core/bootstrap.py", 1),
+        ("packages/core/run_once.lua", 1),
+    ]
+    todo = diags[0]
+    assert "'TODO*'" in todo.message
+    assert "[layout].package_root_banned_files" in todo.message
+    for target in ("packages/core/src/", "packages/core/tests/", "packages/core/docs/", "delete"):
+        assert target in todo.fix
+    assert "Loose Python file" in diags[1].message
+
+
+def test_rl002_package_root_banned_files_default_is_python_only(tmp_path: Path) -> None:
+    _write_toml(tmp_path, '[layout]\npackage_roots = ["pkg"]\n')
+    pkg = tmp_path / "pkg"
+    (pkg / "src").mkdir(parents=True)
+    (pkg / "tests").mkdir()
+    (pkg / "pyproject.toml").write_text("[project]\nname = 'pkg'\n", encoding="utf-8")
+    (pkg / "TODO.md").write_text("- later\n", encoding="utf-8")
+    (pkg / "run_once.lua").write_text("print('hi')\n", encoding="utf-8")
+    assert run_rules(tmp_path, selected_rules=["RL002"]) == []
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ('"TODO*"', "must be a list of strings"),
+        ('[""]', "must not be empty"),
+        ('["notes/TODO*"]', "file name"),
+    ],
+)
+def test_rl002_invalid_package_root_banned_files_exits_2(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], value: str, expected: str
+) -> None:
+    _write_toml(tmp_path, f"[layout]\npackage_root_banned_files = {value}\n")
+    assert main(["--root", str(tmp_path), "--all"]) == 2
+    err = capsys.readouterr().err
+    assert "[layout].package_root_banned_files" in err
+    assert expected in err

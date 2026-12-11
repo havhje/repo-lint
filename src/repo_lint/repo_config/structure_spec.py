@@ -190,6 +190,24 @@ def _parse_naming_paths(value: Any) -> tuple[str, ...]:
     return tuple(paths)
 
 
+def _parse_package_root_banned_files(value: Any) -> tuple[str, ...]:
+    """Parse `[layout].package_root_banned_files`: file name globs RL002 bans in package roots."""
+    context = "[layout].package_root_banned_files"
+    patterns: list[str] = []
+    for idx, raw_pattern in enumerate(_expect_str_list(value, context)):
+        pattern = raw_pattern.strip()
+        if not pattern:
+            raise ConfigError(f"{context}[{idx}] in structure.toml must not be empty.")
+        if "/" in pattern or "\\" in pattern:
+            raise ConfigError(
+                f"{context}[{idx}] = '{raw_pattern}' in structure.toml must be a file name "
+                "pattern such as 'TODO*' or '*.lua', not a path: it is matched against the "
+                "names of the files directly in a package root."
+            )
+        patterns.append(pattern)
+    return tuple(patterns)
+
+
 def _parse_banned_patterns(value: Any) -> tuple[str, ...]:
     """Parse `[naming].banned_patterns`: regexes RL007 matches against a whole name."""
     context = "[naming].banned_patterns"
@@ -539,6 +557,11 @@ def load_structure_spec(root: Path) -> StructureSpec | None:
         if "package_roots" in layout_table
         else ()
     )
+    package_root_banned_files = (
+        _parse_package_root_banned_files(layout_table["package_root_banned_files"])
+        if "package_root_banned_files" in layout_table
+        else ()
+    )
 
     lint_table = _expect_table(raw, "lint", "lint")
     exclude = (
@@ -666,6 +689,7 @@ def load_structure_spec(root: Path) -> StructureSpec | None:
         dirs=dirs,
         allow_root_files=allow_root_files,
         package_roots=package_roots,
+        package_root_banned_files=package_root_banned_files,
         exclude=exclude,
         respect_gitignore=respect_gitignore,
         include_dot_dirs=include_dot_dirs,
