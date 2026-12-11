@@ -603,6 +603,76 @@ ruff_extend_select = ["I"]
         run_lint(repo, diff_ref="main", check_ruff_diff=True)
 
 
+_RUFF_SELECT_PYPROJECT = (
+    "[tool.ruff.lint]\n"
+    'select = ["F", "B"]\n'
+    'ignore = ["F841"]\n'
+)
+_RUFF_SELECT_CHANGED_MODULE = (
+    "import os\n"
+    "\n"
+    "\n"
+    "def f(items=[]):\n"
+    "    unused = 1\n"
+    "    return items\n"
+)
+
+
+def _ruff_select_repo(tmp_path: Path, lint_table: str) -> Path:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _init_git_repo(
+        repo,
+        {
+            "pyproject.toml": _RUFF_SELECT_PYPROJECT,
+            "structure.toml": f"[lint]\n{lint_table}",
+            "src/pkg/__init__.py": "",
+            "src/pkg/mod.py": "def f() -> None:\n    pass\n",
+        },
+    )
+    _git(repo, "checkout", "-b", "feature")
+    (repo / "src" / "pkg" / "mod.py").write_text(_RUFF_SELECT_CHANGED_MODULE, encoding="utf-8")
+    return repo
+
+
+def test_ruff_diff_select_replaces_the_project_rule_selection(tmp_path: Path) -> None:
+    # The project selects F and B; the diff check is told to run E4 and F only.
+    repo = _ruff_select_repo(tmp_path, 'ruff_select = ["E4", "F"]\n')
+    res = run_lint(repo, diff_ref="main", check_ruff_diff=True).ruff_diff
+    assert res is not None
+    assert res.exit_code == 1
+    assert "F401" in res.output
+    assert "B006" not in res.output
+    # Ruff's --select also drops the project's `ignore` list for the rules it names.
+    assert "F841" in res.output
+
+
+def test_ruff_diff_without_select_keeps_the_project_rule_selection(tmp_path: Path) -> None:
+    repo = _ruff_select_repo(tmp_path, "")
+    res = run_lint(repo, diff_ref="main", check_ruff_diff=True).ruff_diff
+    assert res is not None
+    assert "F401" in res.output
+    assert "B006" in res.output
+
+
+@pytest.mark.parametrize(
+    ("lint_table", "expected"),
+    [
+        ('ruff_select = ["F"]\nruff_extend_select = ["I"]\n', "ruff_extend_select"),
+        ("ruff_select = []\n", "at least one rule"),
+        ('ruff_select = ["F", " "]\n', "must not be empty"),
+    ],
+)
+def test_ruff_select_invalid_settings_exit_2(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], lint_table: str, expected: str
+) -> None:
+    (tmp_path / "structure.toml").write_text(f"[lint]\n{lint_table}", encoding="utf-8")
+    assert main(["--root", str(tmp_path), "--all"]) == 2
+    err = capsys.readouterr().err
+    assert "[lint].ruff_select" in err
+    assert expected in err
+
+
 def test_ty_diff_with_stubbed_binary_python_flag_and_filtering(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

@@ -135,6 +135,7 @@ class StructureSpec:
     gitignored_files: frozenset[str] = frozenset()
     source_paths: tuple[str, ...] | None = None
     ruff_paths: tuple[str, ...] | None = None
+    ruff_select: tuple[str, ...] = ()
     ruff_extend_select: tuple[str, ...] = ()
     ty_paths: tuple[str, ...] | None = None
     levels: dict[str, FindingLevel] = field(default_factory=dict)

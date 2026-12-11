@@ -43,7 +43,7 @@ By default, `repo-lint` targets the current working directory (`--root` override
 | `repo-lint --diff GIT_REF` | Run the **diff ratchet** against `git merge-base <GIT_REF> HEAD` so only touched/added code fails. |
 | `repo-lint --map` | Print the human-readable repository tree and folder purposes from `structure.toml`, plus which units each unit uses and is used by. See [Structure map](#structure-map---map). |
 | `--short` | With `--map`: print only the tree with purposes and the per-unit `uses` / `used by` lines (requires `--map`). |
-| `--check-ruff-diff` | Run `ruff check` on diff-scoped Python files and report findings on changed/untracked lines (requires `--diff`). Respects `pyproject.toml` ignores and `[lint].ruff_extend_select`. |
+| `--check-ruff-diff` | Run `ruff check` on diff-scoped Python files and report findings on changed/untracked lines (requires `--diff`). Runs the project's own Ruff rule selection and ignores from `pyproject.toml`, plus `[lint].ruff_extend_select`; `[lint].ruff_select` replaces the selection with one exact list. |
 | `--check-ty-diff` | Run `ty check` on diff-scoped Python files and report `error` findings on changed/untracked lines (requires `--diff`). |
 | `--report-only` | Print findings as usual (errors and advice), but exit `0` instead of `1` when findings exist (still exits `2` on config/CLI/tool errors). |
 | `--rules LIST` | Comma-separated subset of rules to run (e.g. `--rules RL001,RL004`). |
@@ -179,7 +179,7 @@ In `--json`, `total` and `counts` include advice. Use the exit code to decide wh
 
 ## `structure.toml` reference
 
-All tables in `structure.toml` are optional. When `structure.toml` is absent, `RL001` is a no-op and `RL005` only reports import loops, while `RL002`, `RL003`, `RL004`, `RL006`, `RL007`, and `RL008` run with safe defaults. Invalid TOML, wrong types, limits `< 1`, invalid naming cases, invalid `[lint.levels]` values, a path in `[layout].package_root_banned_files`, or invalid regexes exit `2`.
+All tables in `structure.toml` are optional. When `structure.toml` is absent, `RL001` is a no-op and `RL005` only reports import loops, while `RL002`, `RL003`, `RL004`, `RL006`, `RL007`, and `RL008` run with safe defaults. Invalid TOML, wrong types, limits `< 1`, invalid naming cases, invalid `[lint.levels]` values, a path in `[layout].package_root_banned_files`, `[lint].ruff_select` together with `[lint].ruff_extend_select`, or invalid regexes exit `2`.
 
 Built-in exclusions always skip dot-files/dot-directories (`.git`, `.github`, `.venv`, `.scratch`, etc.), common build/cache directories (`__pycache__`, `.pytest_cache`, `.ruff_cache`, `.mypy_cache`, `node_modules`, `dist`, `build`), and Git-ignored paths inside Git repositories (disable via `[lint].respect_gitignore = false`). To lint chosen dot-directories, list them in `[lint].include_dot_dirs` (see [Linting dot-folders](#linting-dot-folders)).
 
@@ -246,7 +246,8 @@ respect_gitignore = true                   # skip untracked .gitignore paths aut
 include_dot_dirs = [".config"]             # dot-folder names (globs ok) that rules may enter
 source_paths = ["src", "packages/*/src"]   # used by RL004 (PEP 723 blocks), RL006, RL008
 ruff_paths = ["src", "tests"]              # used by --check-ruff-diff
-ruff_extend_select = ["I", "UP"]           # layered via --extend-select
+ruff_extend_select = ["I", "UP"]           # added to the project's Ruff rules (--extend-select)
+# ruff_select = ["E4", "F"]                # or: the exact rules to run (--select); not with ruff_extend_select
 ty_paths = ["src"]                         # used by --check-ty-diff
 show_advice = true                         # false hides advice-level findings
 
@@ -307,6 +308,20 @@ require_all_units = true       # every module and sub-package of the unit must b
 report_store = 0
 report_builder = 1
 ```
+
+### Ruff rules for the diff check (`--check-ruff-diff`)
+
+By default `--check-ruff-diff` runs Ruff with the project's own configuration: the `select` and `ignore` lists in `pyproject.toml` (or `ruff.toml`). Two settings in `[lint]` change which rules run; set one of them, not both.
+
+| Setting | Passed to Ruff as | Effect |
+|---|---|---|
+| `ruff_extend_select` | `--extend-select` | The project's selection plus these rules. The project's `ignore` list still applies. |
+| `ruff_select` | `--select` | These rules and nothing else: a changed line that only breaks a rule from the project's own selection is not reported. |
+
+- `ruff_select` is for a repository that wants the changed-line check to use one exact rule set, for instance when it moves from a tool that passed `--select`.
+- Ruff's `--select` also drops the project's `ignore` list for the rules it names: with `ruff_select = ["F"]`, a project `ignore = ["F841"]` no longer hides `F841`. Leave a rule out by listing narrower codes. `per-file-ignores` and `# noqa` comments still apply.
+- Setting both, an empty `ruff_select` list or an empty rule code exits `2`.
+- The setting only changes `--check-ruff-diff` (and the hooks that run it). A plain `ruff check` keeps using the project's configuration.
 
 ### Naming scope and exceptions (`RL007`)
 

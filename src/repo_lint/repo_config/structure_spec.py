@@ -208,6 +208,30 @@ def _parse_package_root_banned_files(value: Any) -> tuple[str, ...]:
     return tuple(patterns)
 
 
+def _parse_ruff_select(lint_table: dict[str, Any]) -> tuple[str, ...]:
+    """Parse `[lint].ruff_select`: the exact Ruff rule selection for `--check-ruff-diff`."""
+    if "ruff_select" not in lint_table:
+        return ()
+    context = "[lint].ruff_select"
+    rules = [rule.strip() for rule in _expect_str_list(lint_table["ruff_select"], context)]
+    if not rules:
+        raise ConfigError(
+            f"{context} in structure.toml must list at least one rule; remove the setting to "
+            "run the project's own Ruff selection."
+        )
+    for idx, rule in enumerate(rules):
+        if not rule:
+            raise ConfigError(f"{context}[{idx}] in structure.toml must not be empty.")
+    if "ruff_extend_select" in lint_table:
+        raise ConfigError(
+            f"{context} and [lint].ruff_extend_select in structure.toml are both set. "
+            "ruff_select replaces the project's Ruff rule selection and ruff_extend_select "
+            "adds to it, so keep one: move the extra rules into ruff_select, or remove "
+            "ruff_select."
+        )
+    return tuple(rules)
+
+
 def _parse_banned_patterns(value: Any) -> tuple[str, ...]:
     """Parse `[naming].banned_patterns`: regexes RL007 matches against a whole name."""
     context = "[naming].banned_patterns"
@@ -589,6 +613,7 @@ def load_structure_spec(root: Path) -> StructureSpec | None:
         if "ruff_paths" in lint_table
         else None
     )
+    ruff_select = _parse_ruff_select(lint_table)
     ruff_extend_select = (
         tuple(_expect_str_list(lint_table["ruff_extend_select"], "[lint].ruff_extend_select"))
         if "ruff_extend_select" in lint_table
@@ -695,6 +720,7 @@ def load_structure_spec(root: Path) -> StructureSpec | None:
         include_dot_dirs=include_dot_dirs,
         source_paths=source_paths,
         ruff_paths=ruff_paths,
+        ruff_select=ruff_select,
         ruff_extend_select=ruff_extend_select,
         ty_paths=ty_paths,
         levels=levels,
