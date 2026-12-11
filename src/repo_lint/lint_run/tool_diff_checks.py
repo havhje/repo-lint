@@ -154,6 +154,8 @@ def run_ruff_diff(
         )
 
     cmd = [*base_cmd, "check", "--output-format", "json"]
+    if effective_spec.ruff_select:
+        cmd.extend(["--select", ",".join(effective_spec.ruff_select)])
     if effective_spec.ruff_extend_select:
         cmd.extend(["--extend-select", ",".join(effective_spec.ruff_extend_select)])
     cmd.extend(targets)

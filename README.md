@@ -43,7 +43,7 @@ By default, `repo-lint` targets the current working directory (`--root` override
 | `repo-lint --diff GIT_REF` | Run the **diff ratchet** against `git merge-base <GIT_REF> HEAD` so only touched/added code fails. |
 | `repo-lint --map` | Print the human-readable repository tree and folder purposes from `structure.toml`, plus which units each unit uses and is used by. See [Structure map](#structure-map---map). |
 | `--short` | With `--map`: print only the tree with purposes and the per-unit `uses` / `used by` lines (requires `--map`). |
-| `--check-ruff-diff` | Run `ruff check` on diff-scoped Python files and report findings on changed/untracked lines (requires `--diff`). Respects `pyproject.toml` ignores and `[lint].ruff_extend_select`. |
+| `--check-ruff-diff` | Run `ruff check` on diff-scoped Python files and report findings on changed/untracked lines (requires `--diff`). Runs the project's own Ruff rule selection and ignores from `pyproject.toml`, plus `[lint].ruff_extend_select`; `[lint].ruff_select` replaces the selection with one exact list. |
 | `--check-ty-diff` | Run `ty check` on diff-scoped Python files and report `error` findings on changed/untracked lines (requires `--diff`). |
 | `--report-only` | Print findings as usual (errors and advice), but exit `0` instead of `1` when findings exist (still exits `2` on config/CLI/tool errors). |
 | `--rules LIST` | Comma-separated subset of rules to run (e.g. `--rules RL001,RL004`). |
@@ -131,13 +131,13 @@ The JSON map is a subset of the text map: it does not yet carry defaults, facets
 
 | Rule | Title | What it checks |
 |---|---|---|
-| `RL001` | Structure specification, router boundaries, and anti-flatness cap | Flags unauthorized top-level directories outside `[roots].allowed`, loose files or unauthorized subdirectories inside **router directories**, missing 1-line `purpose` on governed directories, implementation directories exceeding the **anti-flatness cap** (`max_files_per_code_dir`, default `10`; the fix offers merging pass-through modules, splitting into a named sub-package, or setting `max_files`), and, when `min_files_per_code_dir` is above its default of `1`, code directories with fewer code files than that minimum and no sub-directory with code (**router directories**, directories that only hold sub-directories, and directories without code files are exempt; the fix offers merging the folder into its parent, moving related modules into it, or setting `min_files`). Under `--diff` the minimum is reported when the change adds or removes code files in or under the folder: an untouched old one-file folder stays quiet, and a touched folder that is still below the minimum is reported. A root that holds a single script needs `min_files = 1`. A minimum above the maximum for the same directory is a configuration error. Silent no-op when `structure.toml` is absent. |
-| `RL002` | Root and package layout hygiene | Flags loose `.py` or `.db` files at repository root (unless listed in `[layout].allow_root_files`) and verifies declared `[layout].package_roots` contain `pyproject.toml`, `src/`, `tests/`, and no loose `.py` files directly inside the package root. |
+| `RL001` | Structure specification, router boundaries, and anti-flatness cap | Flags unauthorized top-level directories outside `[roots].allowed`, loose files or unauthorized subdirectories inside **router directories**, missing 1-line `purpose` on governed directories (which folders are governed follows the root's depth, the router rule, and `children_need_purpose` on a folder, see [Which folders need a purpose](#which-folders-need-a-purpose-rl001)), implementation directories exceeding the **anti-flatness cap** (`max_files_per_code_dir`, default `10`; the fix offers merging pass-through modules, splitting into a named sub-package, or setting `max_files`), and, when `min_files_per_code_dir` is above its default of `1`, code directories with fewer code files than that minimum and no sub-directory with code (**router directories**, directories that only hold sub-directories, and directories without code files are exempt; the fix offers merging the folder into its parent, moving related modules into it, or setting `min_files`). Under `--diff` the minimum is reported when the change adds or removes code files in or under the folder: an untouched old one-file folder stays quiet, and a touched folder that is still below the minimum is reported. A root that holds a single script needs `min_files = 1`. A minimum above the maximum for the same directory is a configuration error. Silent no-op when `structure.toml` is absent. |
+| `RL002` | Root and package layout hygiene | Flags loose `.py` or `.db` files at repository root (unless listed in `[layout].allow_root_files`) and verifies declared `[layout].package_roots` contain `pyproject.toml`, `src/`, `tests/`, and no loose `.py` files directly inside the package root. `[layout].package_root_banned_files` adds file name patterns for other loose files that may not sit there (`TODO*`, `*.lua`); the fix is to move the file under `src/`, `tests/` or `docs/`, or delete it. |
 | `RL003` | `AGENTS.md` and `CLAUDE.md` parity and file references | Ensures every `CLAUDE.md` has a sibling `AGENTS.md` and is either a valid symlink to `AGENTS.md` or a regular file containing `@AGENTS.md`. Also reports, at level `advice`, references in every `AGENTS.md` (and in a regular-file `CLAUDE.md`) that point to a missing file: relative Markdown links (`[text](path)`, `![alt](path)`, `[id]: path`) and backticked relative file paths, which need a folder part and a file extension (`docs/agents/domain.md`). A target counts as present when it exists beside the document or at the repository root. Not checked: URLs, `#anchors` (a `path#anchor` link checks only the path), absolute and `~` paths, globs (`*`, `?`, `[]`), placeholders (`<name>`, `{name}`, `$VAR`), code spans with spaces (commands such as `uv run pytest tests/x.py`), fenced code blocks, folder-only code spans (`docs/adr/`), bare file names (`conftest.py`), and `path:line` pointers. The finding names the document line, the missing path, and the fix: update the reference to the file's current path or remove it. Under `--diff` it is reported when the document changed or when the change deleted the target. |
 | `RL004` | Python comment hygiene | Tokenizes Python comments (`tokenize.COMMENT`, ignoring strings/docstrings) and flags decorative `# ----`/`# ====`/`# ####` banners, bare `# noqa` without explicit rule codes, bare `# type: ignore` / `# ty: ignore` without an error code (the fix names `# type: ignore[code]` / `# ty: ignore[code]`), and untracked `# HACK`/`# FIXME`/`# TEMPORARY` comments lacking `#<num>` or a URL. It also flags a PEP 723 `# /// script` block in a Python file under a source root (`[lint].source_paths`, by default `src` and `packages/*/src`, plus `<package root>/src` for each `[layout].package_roots` entry): a package takes its dependencies from `pyproject.toml`, so the fix is to remove the block and declare them in the nearest `pyproject.toml`; standalone scripts outside the source roots are left alone. Finally it reports **commented-out code** at level `advice`: a full-line comment, or a run of consecutive full-line comments, whose text parses as Python statements (imports, assignments, calls, `return`/`raise`/`del`/`assert`, and compound statements such as `def`, `if`, `for`). Prose that happens to parse is not reported: single words and names, a few plain words (`return early`), `Note: text` annotations, `Word (text)`, `TODO(name)`, and bullets. Shebangs, encoding lines, tool pragmas (`# type:`, `# ty:`, `# noqa`, `# fmt:`, `# pylint:`, `# isort:`, `# pragma:` and similar) and PEP 723 `# /// <type>` blocks are never read as code. One finding covers a whole block; under `--diff` it is reported when any of its lines changed. |
 | `RL005` | One-way imports between units | Checks AST `import` / `from ... import` statements (including relative imports) between workspace packages (`packages/*/src`) or single-package units (`src/<pkg>/<unit>`, a subpackage or a top-level module). Always reports import loops between units, even without `[layers]` (disable with `[layers].detect_cycles = false`): a simple circle is one finding in arrow form (`alpha -> beta -> alpha`), and units whose loops share a unit or an import are one group finding that lists the members and up to six imports between them, then `and N more`. With `[layers.order]`, rejects upward or cross-layer imports; with `[layers].require_all_units = true`, every unit must be listed in the order. With `[layers].public_only = true`, an import from one unit into another must go through the unit itself (`import pkg.unit`, `from pkg import unit`, `from pkg.unit import name`); reaching an inner module is a finding, see [Public interface of a unit](#public-interface-of-a-unit). Inside a unit, two more checks apply, see [Imports inside a unit](#imports-inside-a-unit): import loops between the modules and sub-packages of one folder are reported (off with `[layers].detect_cycles = false`), and with `[layers.inside."<unit>".order]` a unit's direct children may import only lower-numbered siblings. `repo-lint --map` prints the order top to bottom, with each inner order under its unit. |
 | `RL006` | No runtime `sys.path` mutation | Parses AST across source roots and forbids mutating calls (`append`, `insert`, `extend`, `remove`, `pop`, `clear`, `reverse`, `sort`) or assignments/deletions targeting `sys.path` (including `import sys as ...` and `from sys import path as ...`). |
-| `RL007` | Deterministic naming guardrails | Bans **junk-drawer names** (`utils`, `helpers`, `common`, `misc`, `shared`, `stuff`, `temp`, `tmp`, `old`, `new`, `v2`, `v3`, `final`, `backup`, `copy`) in code names across the **naming scope** (every top-level folder by default, `[naming].paths`), enforces `[naming].code_case` (`snake_case` by default), optional `[naming].docs_case` under `docs/` and `skills/`, optional minimum word counts for code file and directory names (`min_words_file`, `min_words_dir`; words are split on `_` and `-`), and per-directory `file_pattern` / `subdir_pattern` regexes. A folder can follow another case or be marked as not code with a **naming exception** on `[dirs."<path>"]`. See [Naming scope and exceptions](#naming-scope-and-exceptions-rl007). |
+| `RL007` | Deterministic naming guardrails | Bans **junk-drawer names** (`utils`, `helpers`, `common`, `misc`, `shared`, `stuff`, `temp`, `tmp`, `old`, `new`, `v2`, `v3`, `final`, `backup`, `copy`) and names that match a banned pattern (by default version names of any number, `v4`, `v10`; `[naming].banned_patterns`) in code names across the **naming scope** (every top-level folder by default, `[naming].paths`), enforces `[naming].code_case` (`snake_case` by default), optional `[naming].docs_case` under `docs/` and `skills/`, optional minimum word counts for code file and directory names (`min_words_file`, `min_words_dir`; words are split on `_` and `-`), and per-directory `file_pattern` / `subdir_pattern` regexes. A folder can follow another case or be marked as not code with a **naming exception** on `[dirs."<path>"]`. See [Naming scope and exceptions](#naming-scope-and-exceptions-rl007). |
 | `RL008` | Pass-through modules | Reports a Python module under the source roots (`[lint].source_paths`) that adds a layer to trace and no behaviour: either its body holds only re-exporting imports (`from x import name`, or `import x` handed on through `__all__` or `name = x.name`) and `__all__`, or every function in it is a single statement that returns or calls one imported function with the same arguments, unchanged. The finding names the module, the module(s) it forwards to, and the fix: import from the target directly and delete the module, or give it real behaviour. See [Pass-through modules](#pass-through-modules-rl008) for what is not reported and the allow list. |
 
 ### Finding levels
@@ -179,7 +179,7 @@ In `--json`, `total` and `counts` include advice. Use the exit code to decide wh
 
 ## `structure.toml` reference
 
-All tables in `structure.toml` are optional. When `structure.toml` is absent, `RL001` is a no-op and `RL005` only reports import loops, while `RL002`, `RL003`, `RL004`, `RL006`, `RL007`, and `RL008` run with safe defaults. Invalid TOML, wrong types, limits `< 1`, invalid naming cases, invalid `[lint.levels]` values, or invalid regexes exit `2`.
+All tables in `structure.toml` are optional. When `structure.toml` is absent, `RL001` is a no-op and `RL005` only reports import loops, while `RL002`, `RL003`, `RL004`, `RL006`, `RL007`, and `RL008` run with safe defaults. Invalid TOML, wrong types, limits `< 1`, invalid naming cases, invalid `[lint.levels]` values, a path in `[layout].package_root_banned_files`, `[lint].ruff_select` together with `[lint].ruff_extend_select`, or invalid regexes exit `2`.
 
 Built-in exclusions always skip dot-files/dot-directories (`.git`, `.github`, `.venv`, `.scratch`, etc.), common build/cache directories (`__pycache__`, `.pytest_cache`, `.ruff_cache`, `.mypy_cache`, `node_modules`, `dist`, `build`), and Git-ignored paths inside Git repositories (disable via `[lint].respect_gitignore = false`). To lint chosen dot-directories, list them in `[lint].include_dot_dirs` (see [Linting dot-folders](#linting-dot-folders)).
 
@@ -223,6 +223,10 @@ min_files = 1                  # overrides [defaults].min_files_per_code_dir
 file_pattern = "^[a-z][a-z0-9_]*_adapter\\.py$"
 subdir_pattern = "^[a-z][a-z0-9_]*$"
 
+[dirs."src/my_pkg/engines"]
+purpose = "One sub-package per engine."
+children_need_purpose = true   # RL001: every direct subfolder needs a purpose (false: none below)
+
 [dirs."scripts"]
 purpose = "Scripts run by path, never imported."
 code_case = "kebab-case"       # RL007: case for the names inside this folder (its subtree)
@@ -235,6 +239,9 @@ naming = false                 # RL007: no naming checks for the names inside th
 [layout]
 allow_root_files = ["manage.py"]
 package_roots = ["packages/*"]
+# Optional: other loose files banned directly in a package root, besides .py files.
+# File name globs, case-sensitive; files deeper in the package are not affected.
+package_root_banned_files = ["TODO*", "*.lua"]
 
 # Exclusions and scoped tool paths
 [lint]
@@ -243,7 +250,8 @@ respect_gitignore = true                   # skip untracked .gitignore paths aut
 include_dot_dirs = [".config"]             # dot-folder names (globs ok) that rules may enter
 source_paths = ["src", "packages/*/src"]   # used by RL004 (PEP 723 blocks), RL006, RL008
 ruff_paths = ["src", "tests"]              # used by --check-ruff-diff
-ruff_extend_select = ["I", "UP"]           # layered via --extend-select
+ruff_extend_select = ["I", "UP"]           # added to the project's Ruff rules (--extend-select)
+# ruff_select = ["E4", "F"]                # or: the exact rules to run (--select); not with ruff_extend_select
 ty_paths = ["src"]                         # used by --check-ty-diff
 show_advice = true                         # false hides advice-level findings
 
@@ -262,7 +270,8 @@ code_case = "snake_case"       # "snake_case" | "kebab-case" | "none" | "any"
 docs_case = "kebab-case"       # optional: "kebab-case" | "snake_case" | "none" | "any"
 ban_generic_names = true
 # banned_names = ["utils", "helpers"]      # optional full override of default banned set
-allow_names = ["common"]                   # subtracted from banned_names
+# banned_patterns = ["v\\d+", ".*_copy"]    # optional regexes for banned names; default ["v\\d+"]
+allow_names = ["common"]                   # never reported as a junk-drawer name
 min_words_file = 2             # optional: minimum words in a .py file name (default 1 = off)
 min_words_dir = 2              # optional: minimum words in a code directory name (default 1 = off)
 word_count_exempt = ["cli"]    # names skipped by the two word-count checks
@@ -303,6 +312,60 @@ require_all_units = true       # every module and sub-package of the unit must b
 report_store = 0
 report_builder = 1
 ```
+
+### Which folders need a purpose (`RL001`)
+
+With `[defaults].require_purpose = true` (the default), `RL001` reports a **governed** folder that has no 1-line `purpose`. Which folders are governed is decided per root, with one switch per folder on top:
+
+| Where | Governed folders |
+|---|---|
+| Every root in `[roots].allowed` | The root itself and its direct subfolders |
+| `src/` | Also one level further down (`src/<pkg>/<unit>`) |
+| A root with packages (`packages/<name>/src/...`) | The package folder, and the two levels under its `src/` |
+| `tests/` | Only the root itself |
+| A root listed in `[roots.purpose_depth]` | Every folder down to that depth, counted from the root (the root is `1`) |
+| Below a **router directory** | Its direct subfolders too. Not under `tests/`; under a root with a `purpose_depth`, only for a router at that depth |
+
+Folders named `tests` or `docs` below a root never need a purpose.
+
+One depth per root does not fit a root where one branch holds real sub-units and a sibling branch holds resource folders at the same depth. `children_need_purpose` on `[dirs."<path>"]` says it per folder, and wins over the root's depth and the router rule:
+
+| Value | Effect |
+|---|---|
+| `true` | Every direct subfolder of the folder needs a purpose, however deep the folder sits. |
+| `false` | No folder below it needs a purpose, at any depth. |
+
+```toml
+[dirs."src/my_pkg/engines"]
+purpose = "One sub-package per engine."
+children_need_purpose = true    # src/my_pkg/engines/<engine> must state a purpose
+
+[dirs."docs"]
+purpose = "Documentation router."
+role = "router"
+children_need_purpose = false   # the topic folders under docs/ need none
+```
+
+- `true` reaches one level: for the level below that, set it on the subfolder too.
+- `false` covers the whole subtree. A folder further down that sets `true` turns the check back on for its own direct subfolders; below those, the root's depth decides again.
+- The switch says nothing about the folder itself: the folder above it decides that.
+- It only changes the purpose check. The file caps, router rules and every other rule still see the folders.
+- `repo-lint --map` (also `--short`) shows the switch on the folder's line, `[children_need_purpose=true]`; `--map --json` adds `"children_need_purpose"` to that folder's entry.
+- A value that is not a boolean exits `2`.
+
+### Ruff rules for the diff check (`--check-ruff-diff`)
+
+By default `--check-ruff-diff` runs Ruff with the project's own configuration: the `select` and `ignore` lists in `pyproject.toml` (or `ruff.toml`). Two settings in `[lint]` change which rules run; set one of them, not both.
+
+| Setting | Passed to Ruff as | Effect |
+|---|---|---|
+| `ruff_extend_select` | `--extend-select` | The project's selection plus these rules. The project's `ignore` list still applies. |
+| `ruff_select` | `--select` | These rules and nothing else: a changed line that only breaks a rule from the project's own selection is not reported. |
+
+- `ruff_select` is for a repository that wants the changed-line check to use one exact rule set, for instance when it moves from a tool that passed `--select`.
+- Ruff's `--select` also drops the project's `ignore` list for the rules it names: with `ruff_select = ["F"]`, a project `ignore = ["F841"]` no longer hides `F841`. Leave a rule out by listing narrower codes. `per-file-ignores` and `# noqa` comments still apply.
+- Setting both, an empty `ruff_select` list or an empty rule code exits `2`.
+- The setting only changes `--check-ruff-diff` (and the hooks that run it). A plain `ruff check` keeps using the project's configuration.
 
 ### Naming scope and exceptions (`RL007`)
 
@@ -354,6 +417,13 @@ naming = false
 - `code_case` does not change `docs_case`: names under `docs/` and `skills/` follow `docs_case`.
 - `repo-lint --map` (also `--short`) shows the exceptions on the folder's line, `[code_case=kebab-case]` and `[naming=false]`; `--map --json` adds `"code_case"` and `"naming"` to that folder's entry. The full map also prints `Naming paths (RL007): ...` when `[naming].paths` is not the default.
 - `--diff`, `repo-lint-hook` and the session-start hook use the same scope and exceptions as `--all`; under `--diff` a file name is reported when the file is new or changed, and a folder name when a file under the folder is.
+
+**Banned names by pattern.** `[naming].banned_patterns` is a list of regular expressions for junk-drawer names that come as a family. The default, `["v\\d+"]`, bans version names of any number (`v4`, `v10`), not only the `v2` and `v3` on the banned list.
+
+- A pattern must match the whole name, ignoring case: a folder name, or a file name without its extension. `v\d+` reports `v7.py` and leaves `v7_reader.py` and `vendor.py` alone.
+- Setting the list replaces the default, so `banned_patterns = []` turns the version ban off. A `banned_names` list of your own is a full override of the built-in ban: the built-in pattern goes with it unless you also set `banned_patterns`.
+- A name in `[naming].allow_names` is never reported, whether it is on the banned list or matches a pattern. `ban_generic_names = false` turns both off.
+- The finding names the pattern that matched. An invalid regular expression or an empty pattern exits `2`.
 
 ### Pass-through modules (`RL008`)
 

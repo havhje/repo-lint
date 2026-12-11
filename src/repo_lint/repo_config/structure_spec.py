@@ -190,6 +190,65 @@ def _parse_naming_paths(value: Any) -> tuple[str, ...]:
     return tuple(paths)
 
 
+def _parse_package_root_banned_files(value: Any) -> tuple[str, ...]:
+    """Parse `[layout].package_root_banned_files`: file name globs RL002 bans in package roots."""
+    context = "[layout].package_root_banned_files"
+    patterns: list[str] = []
+    for idx, raw_pattern in enumerate(_expect_str_list(value, context)):
+        pattern = raw_pattern.strip()
+        if not pattern:
+            raise ConfigError(f"{context}[{idx}] in structure.toml must not be empty.")
+        if "/" in pattern or "\\" in pattern:
+            raise ConfigError(
+                f"{context}[{idx}] = '{raw_pattern}' in structure.toml must be a file name "
+                "pattern such as 'TODO*' or '*.lua', not a path: it is matched against the "
+                "names of the files directly in a package root."
+            )
+        patterns.append(pattern)
+    return tuple(patterns)
+
+
+def _parse_ruff_select(lint_table: dict[str, Any]) -> tuple[str, ...]:
+    """Parse `[lint].ruff_select`: the exact Ruff rule selection for `--check-ruff-diff`."""
+    if "ruff_select" not in lint_table:
+        return ()
+    context = "[lint].ruff_select"
+    rules = [rule.strip() for rule in _expect_str_list(lint_table["ruff_select"], context)]
+    if not rules:
+        raise ConfigError(
+            f"{context} in structure.toml must list at least one rule; remove the setting to "
+            "run the project's own Ruff selection."
+        )
+    for idx, rule in enumerate(rules):
+        if not rule:
+            raise ConfigError(f"{context}[{idx}] in structure.toml must not be empty.")
+    if "ruff_extend_select" in lint_table:
+        raise ConfigError(
+            f"{context} and [lint].ruff_extend_select in structure.toml are both set. "
+            "ruff_select replaces the project's Ruff rule selection and ruff_extend_select "
+            "adds to it, so keep one: move the extra rules into ruff_select, or remove "
+            "ruff_select."
+        )
+    return tuple(rules)
+
+
+def _parse_banned_patterns(value: Any) -> tuple[str, ...]:
+    """Parse `[naming].banned_patterns`: regexes RL007 matches against a whole name."""
+    context = "[naming].banned_patterns"
+    patterns: list[str] = []
+    for idx, pattern in enumerate(_expect_str_list(value, context)):
+        if not pattern:
+            raise ConfigError(f"{context}[{idx}] in structure.toml must not be empty.")
+        try:
+            re.compile(pattern)
+        except re.error as exc:
+            raise ConfigError(
+                f"Invalid regex in {context}[{idx}] ('{pattern}') in structure.toml: {exc}"
+            ) from exc
+        patterns.append(pattern)
+    return tuple(patterns)
+
+
 def _parse_dirs(dirs_table: dict[str, Any]) -> dict[str, DirSpec]:
     dirs: dict[str, DirSpec] = {}
     for raw_key, raw_entry in dirs_table.items():
@@ -270,6 +329,12 @@ def _parse_dirs(dirs_table: dict[str, Any]) -> dict[str, DirSpec]:
                     f"{', '.join(contradicting)} or naming = false."
                 )
 
+        children_need_purpose = (
+            _expect_bool(raw_entry["children_need_purpose"], f"{ctx}.children_need_purpose")
+            if "children_need_purpose" in raw_entry
+            else None
+        )
+
         dirs[norm_path] = DirSpec(
             path=norm_path,
             purpose=purpose,
@@ -282,6 +347,7 @@ def _parse_dirs(dirs_table: dict[str, Any]) -> dict[str, DirSpec]:
             subdir_pattern=subdir_pattern,
             code_case=code_case,
             naming=naming,
+            children_need_purpose=children_need_purpose,
         )
     return dirs
 
@@ -522,6 +588,11 @@ def load_structure_spec(root: Path) -> StructureSpec | None:
         if "package_roots" in layout_table
         else ()
     )
+    package_root_banned_files = (
+        _parse_package_root_banned_files(layout_table["package_root_banned_files"])
+        if "package_root_banned_files" in layout_table
+        else ()
+    )
 
     lint_table = _expect_table(raw, "lint", "lint")
     exclude = (
@@ -549,6 +620,7 @@ def load_structure_spec(root: Path) -> StructureSpec | None:
         if "ruff_paths" in lint_table
         else None
     )
+    ruff_select = _parse_ruff_select(lint_table)
     ruff_extend_select = (
         tuple(_expect_str_list(lint_table["ruff_extend_select"], "[lint].ruff_extend_select"))
         if "ruff_extend_select" in lint_table
@@ -594,6 +666,11 @@ def load_structure_spec(root: Path) -> StructureSpec | None:
             for name in _expect_str_list(naming_table["banned_names"], "[naming].banned_names")
         )
         if "banned_names" in naming_table
+        else None
+    )
+    banned_patterns = (
+        _parse_banned_patterns(naming_table["banned_patterns"])
+        if "banned_patterns" in naming_table
         else None
     )
     allow_names = (
@@ -644,11 +721,13 @@ def load_structure_spec(root: Path) -> StructureSpec | None:
         dirs=dirs,
         allow_root_files=allow_root_files,
         package_roots=package_roots,
+        package_root_banned_files=package_root_banned_files,
         exclude=exclude,
         respect_gitignore=respect_gitignore,
         include_dot_dirs=include_dot_dirs,
         source_paths=source_paths,
         ruff_paths=ruff_paths,
+        ruff_select=ruff_select,
         ruff_extend_select=ruff_extend_select,
         ty_paths=ty_paths,
         levels=levels,
@@ -658,6 +737,7 @@ def load_structure_spec(root: Path) -> StructureSpec | None:
         naming_paths=naming_paths,
         ban_generic_names=ban_generic_names,
         banned_names=banned_names,
+        banned_patterns=banned_patterns,
         allow_names=allow_names,
         min_words_file=min_words_file,
         min_words_dir=min_words_dir,
@@ -672,8 +752,29 @@ def is_declared_router(dspec: DirSpec | None) -> bool:
     return dspec is not None and (dspec.role == "router" or not dspec.allow_files)
 
 
+def _purpose_switch_above(parts: list[str], spec: StructureSpec) -> bool | None:
+    """Return what `children_need_purpose` says about the folder `parts`, or None for no say.
+
+    The folder's parent decides when it sets the key. Otherwise the nearest folder further
+    up that sets it counts only when it says false: false covers the whole subtree, true
+    only the folder's direct subfolders.
+    """
+    for depth in range(len(parts) - 1, 0, -1):
+        dspec = spec.dirs.get("/".join(parts[:depth]))
+        if dspec is None or dspec.children_need_purpose is None:
+            continue
+        if depth == len(parts) - 1:
+            return dspec.children_need_purpose
+        return False if dspec.children_need_purpose is False else None
+    return None
+
+
 def is_governed_structural_dir(rel: str, spec: StructureSpec, *, root: Path) -> bool:
-    """Return True if `rel` is a governed directory requiring a 1-line `purpose`."""
+    """Return True if `rel` is a governed directory requiring a 1-line `purpose`.
+
+    `children_need_purpose` on a `[dirs."<path>"]` entry above the folder wins over the
+    root's depth and the router rule; folders named `tests` or `docs` stay exempt.
+    """
     norm = normalize_rel_path(rel)
     if not norm or is_excluded(norm, spec):
         return False
@@ -689,6 +790,10 @@ def is_governed_structural_dir(rel: str, spec: StructureSpec, *, root: Path) -> 
 
     if depth == 1:
         return True
+
+    switch = _purpose_switch_above(parts, spec)
+    if switch is not None:
+        return switch
 
     parent_rel = "/".join(parts[:-1])
     parent_is_router = is_declared_router(spec.dirs.get(parent_rel))

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 from repo_lint.data_models import Diagnostic, StructureSpec
@@ -130,6 +131,32 @@ def _check_package_root(
                     fix=(
                         f"Move '{child_rel}' into '{pkg_rel}/src/' or '{pkg_rel}/tests/' "
                         "(or exclude it in [lint].exclude in structure.toml)."
+                    ),
+                )
+            )
+            continue
+        banned_by = next(
+            (
+                pattern
+                for pattern in spec.package_root_banned_files
+                if fnmatchcase(entry.name, pattern)
+            ),
+            None,
+        )
+        if banned_by is not None:
+            diagnostics.append(
+                Diagnostic(
+                    rule="RL002",
+                    path=child_rel,
+                    line=1,
+                    message=(
+                        f"Loose file '{child_rel}' directly inside package root '{pkg_rel}' "
+                        f"matches '{banned_by}' in [layout].package_root_banned_files."
+                    ),
+                    fix=(
+                        f"Move '{child_rel}' under '{pkg_rel}/src/', '{pkg_rel}/tests/' or "
+                        f"'{pkg_rel}/docs/', or delete it (or remove '{banned_by}' from "
+                        "[layout].package_root_banned_files in structure.toml)."
                     ),
                 )
             )

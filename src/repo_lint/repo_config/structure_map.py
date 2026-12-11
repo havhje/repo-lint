@@ -145,6 +145,10 @@ def _format_tree(spec: StructureSpec) -> list[str]:
             tokens.append(f"[max_files={dspec.max_files}]")
         if dspec is not None and dspec.min_files is not None:
             tokens.append(f"[min_files={dspec.min_files}]")
+        if dspec is not None and dspec.children_need_purpose is not None:
+            tokens.append(
+                f"[children_need_purpose={'true' if dspec.children_need_purpose else 'false'}]"
+            )
         if dspec is not None and dspec.naming is not None:
             tokens.append(f"[naming={'true' if dspec.naming else 'false'}]")
         if dspec is not None and dspec.code_case is not None:
@@ -246,6 +250,8 @@ def _directory_entry(node_path: str, spec: StructureSpec) -> dict[str, object]:
         "purpose": _node_purpose(node_path, spec),
         "router": is_declared_router(dspec),
     }
+    if dspec is not None and dspec.children_need_purpose is not None:
+        entry["children_need_purpose"] = dspec.children_need_purpose
     if dspec is not None and dspec.naming is not None:
         entry["naming"] = dspec.naming
     if dspec is not None and dspec.code_case is not None:

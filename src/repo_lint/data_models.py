@@ -22,6 +22,8 @@ DEFAULT_BANNED_NAMES: frozenset[str] = frozenset({
     "stuff", "temp", "tmp", "old", "new", "v2", "v3", "final", "backup", "copy",
 })
 
+DEFAULT_BANNED_PATTERNS: tuple[str, ...] = (r"v\d+",)
+
 DEFAULT_NAMING_PATHS: tuple[str, ...] = ("*",)
 
 
@@ -83,6 +85,7 @@ class DirSpec:
     subdir_pattern: str | None = None
     code_case: str | None = None
     naming: bool | None = None
+    children_need_purpose: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -125,6 +128,7 @@ class StructureSpec:
     dirs: dict[str, DirSpec] = field(default_factory=dict)
     allow_root_files: frozenset[str] = frozenset()
     package_roots: tuple[str, ...] = ()
+    package_root_banned_files: tuple[str, ...] = ()
     exclude: tuple[str, ...] = ()
     respect_gitignore: bool = True
     include_dot_dirs: tuple[str, ...] = ()
@@ -132,6 +136,7 @@ class StructureSpec:
     gitignored_files: frozenset[str] = frozenset()
     source_paths: tuple[str, ...] | None = None
     ruff_paths: tuple[str, ...] | None = None
+    ruff_select: tuple[str, ...] = ()
     ruff_extend_select: tuple[str, ...] = ()
     ty_paths: tuple[str, ...] | None = None
     levels: dict[str, FindingLevel] = field(default_factory=dict)
@@ -141,6 +146,7 @@ class StructureSpec:
     naming_paths: tuple[str, ...] = DEFAULT_NAMING_PATHS
     ban_generic_names: bool = True
     banned_names: frozenset[str] | None = None
+    banned_patterns: tuple[str, ...] | None = None
     allow_names: frozenset[str] = frozenset()
     min_words_file: int = 1
     min_words_dir: int = 1

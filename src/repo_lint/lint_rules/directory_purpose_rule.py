@@ -183,13 +183,23 @@ def check_rl001(root: Path, spec: StructureSpec | None) -> list[Diagnostic]:
                 if "/" not in rel
                 else f'[dirs."{rel}"]'
             )
+            parent_rel = rel.rpartition("/")[0]
+            switch_hint = (
+                f" (or set children_need_purpose = false in [dirs.\"{parent_rel}\"] when the "
+                f"folders in '{parent_rel}' are not units that need one)"
+                if "/" in parent_rel
+                else ""
+            )
             diagnostics.append(
                 Diagnostic(
                     rule="RL001",
                     path=rel,
                     line=1,
                     message=f"Governed directory '{rel}' is missing a 1-line purpose.",
-                    fix=f"Add a 1-line purpose under {target_hint} in structure.toml.",
+                    fix=(
+                        f"Add a 1-line purpose under {target_hint} in structure.toml"
+                        f"{switch_hint}."
+                    ),
                 )
             )
 
