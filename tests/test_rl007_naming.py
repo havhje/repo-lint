@@ -269,3 +269,64 @@ def test_rl007_min_words_for_files_and_dirs_with_exemptions(tmp_path: Path) -> N
     _write_toml(tmp_path, "[naming]\nmin_words_file = 0\n")
     with pytest.raises(ConfigError):
         run_rules(tmp_path, selected_rules=["RL007"])
+
+
+def test_rl007_version_names_are_banned_for_every_number(tmp_path: Path) -> None:
+    pkg = tmp_path / "src" / "app"
+    (pkg / "v10").mkdir(parents=True)
+    (pkg / "v10" / "report_builder.py").write_text("x = 1\n", encoding="utf-8")
+    (pkg / "v7.py").write_text("x = 1\n", encoding="utf-8")
+    (pkg / "vendor.py").write_text("x = 1\n", encoding="utf-8")
+    (pkg / "v7_reader.py").write_text("x = 1\n", encoding="utf-8")
+
+    diags = run_rules(tmp_path, selected_rules=["RL007"])
+    assert [d.path for d in diags] == ["src/app/v10", "src/app/v7.py"]
+    assert "Junk-drawer name 'v7'" in diags[1].message
+    assert "v\\d+" in diags[1].message
+    assert "allow_names" in diags[1].fix
+
+    _write_toml(tmp_path, '[naming]\nallow_names = ["v7"]\n')
+    assert [d.path for d in run_rules(tmp_path, selected_rules=["RL007"])] == ["src/app/v10"]
+
+
+def test_rl007_banned_patterns_match_the_whole_name(tmp_path: Path) -> None:
+    _write_toml(
+        tmp_path,
+        """
+        [naming]
+        banned_patterns = ["draft_.*", ".*_copy\\\\d*"]
+        """,
+    )
+    pkg = tmp_path / "src" / "app"
+    (pkg / "report_copy2").mkdir(parents=True)
+    (pkg / "report_copy2" / "page_layout.py").write_text("x = 1\n", encoding="utf-8")
+    (pkg / "Draft_report.ts").write_text("export const x = 1;\n", encoding="utf-8")
+    (pkg / "first_draft_notes.py").write_text("x = 1\n", encoding="utf-8")
+    # Setting the list replaces the built-in version pattern.
+    (pkg / "v7.py").write_text("x = 1\n", encoding="utf-8")
+
+    diags = run_rules(tmp_path, selected_rules=["RL007"])
+    assert [d.path for d in diags] == ["src/app/Draft_report.ts", "src/app/report_copy2"]
+    assert "draft_.*" in diags[0].message
+    assert "[naming].banned_patterns" in diags[0].message
+
+    # An own banned_names list is a full override: the built-in pattern goes with it.
+    _write_toml(tmp_path, '[naming]\nbanned_names = ["manager"]\n')
+    assert run_rules(tmp_path, selected_rules=["RL007"]) == []
+
+    # ban_generic_names = false turns the patterns off too.
+    _write_toml(
+        tmp_path,
+        '[naming]\nban_generic_names = false\nbanned_patterns = ["draft_.*"]\n',
+    )
+    assert run_rules(tmp_path, selected_rules=["RL007"]) == []
+
+
+def test_rl007_invalid_banned_pattern_exits_2(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write_toml(tmp_path, '[naming]\nbanned_patterns = ["v(\\\\d+"]\n')
+    with pytest.raises(ConfigError, match=r"\[naming\]\.banned_patterns\[0\]"):
+        load_structure_spec(tmp_path)
+    assert main(["--root", str(tmp_path), "--all"]) == 2
+    assert "banned_patterns" in capsys.readouterr().err

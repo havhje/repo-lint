@@ -190,6 +190,23 @@ def _parse_naming_paths(value: Any) -> tuple[str, ...]:
     return tuple(paths)
 
 
+def _parse_banned_patterns(value: Any) -> tuple[str, ...]:
+    """Parse `[naming].banned_patterns`: regexes RL007 matches against a whole name."""
+    context = "[naming].banned_patterns"
+    patterns: list[str] = []
+    for idx, pattern in enumerate(_expect_str_list(value, context)):
+        if not pattern:
+            raise ConfigError(f"{context}[{idx}] in structure.toml must not be empty.")
+        try:
+            re.compile(pattern)
+        except re.error as exc:
+            raise ConfigError(
+                f"Invalid regex in {context}[{idx}] ('{pattern}') in structure.toml: {exc}"
+            ) from exc
+        patterns.append(pattern)
+    return tuple(patterns)
+
+
 def _parse_dirs(dirs_table: dict[str, Any]) -> dict[str, DirSpec]:
     dirs: dict[str, DirSpec] = {}
     for raw_key, raw_entry in dirs_table.items():
@@ -596,6 +613,11 @@ def load_structure_spec(root: Path) -> StructureSpec | None:
         if "banned_names" in naming_table
         else None
     )
+    banned_patterns = (
+        _parse_banned_patterns(naming_table["banned_patterns"])
+        if "banned_patterns" in naming_table
+        else None
+    )
     allow_names = (
         frozenset(
             name.lower()
@@ -658,6 +680,7 @@ def load_structure_spec(root: Path) -> StructureSpec | None:
         naming_paths=naming_paths,
         ban_generic_names=ban_generic_names,
         banned_names=banned_names,
+        banned_patterns=banned_patterns,
         allow_names=allow_names,
         min_words_file=min_words_file,
         min_words_dir=min_words_dir,

@@ -22,6 +22,8 @@ DEFAULT_BANNED_NAMES: frozenset[str] = frozenset({
     "stuff", "temp", "tmp", "old", "new", "v2", "v3", "final", "backup", "copy",
 })
 
+DEFAULT_BANNED_PATTERNS: tuple[str, ...] = (r"v\d+",)
+
 DEFAULT_NAMING_PATHS: tuple[str, ...] = ("*",)
 
 
@@ -141,6 +143,7 @@ class StructureSpec:
     naming_paths: tuple[str, ...] = DEFAULT_NAMING_PATHS
     ban_generic_names: bool = True
     banned_names: frozenset[str] | None = None
+    banned_patterns: tuple[str, ...] | None = None
     allow_names: frozenset[str] = frozenset()
     min_words_file: int = 1
     min_words_dir: int = 1

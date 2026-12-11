@@ -21,7 +21,7 @@ The maximum number of direct code files allowed inside an implementation directo
 _Avoid_: File limit, max modules.
 
 **Junk-drawer name**:
-A vague, non-domain file stem or directory name (such as `utils`, `helpers`, `common`, `misc`, `shared`, `temp`, `v2`, `final`, `backup`) that hides a module's actual responsibility.
+A vague, non-domain file stem or directory name (such as `utils`, `helpers`, `common`, `misc`, `shared`, `temp`, `v2`, `final`, `backup`) that hides a module's actual responsibility. A name can also be banned by pattern: by default any version name (`v4`, `v10`).
 _Avoid_: Bad name, generic file.
 
 **Naming scope**:

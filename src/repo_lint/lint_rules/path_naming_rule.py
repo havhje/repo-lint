@@ -1,9 +1,15 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from pathlib import Path
 
-from repo_lint.data_models import DEFAULT_BANNED_NAMES, Diagnostic, StructureSpec
+from repo_lint.data_models import (
+    DEFAULT_BANNED_NAMES,
+    DEFAULT_BANNED_PATTERNS,
+    Diagnostic,
+    StructureSpec,
+)
 from repo_lint.repo_config import is_excluded, is_skipped_dir_name, normalize_rel_path
 
 CODE_CASE_PATTERNS: dict[str, re.Pattern[str]] = {
@@ -65,6 +71,42 @@ def _too_few_words(
 
 
 DOCS_TREES: tuple[str, ...] = ("docs", "skills")
+
+
+def _junk_drawer_notes(spec: StructureSpec) -> Callable[[str], str | None]:
+    """Return a test for junk-drawer names: `None` for a fine name, else a note for the message.
+
+    The note is empty for a name on the banned list and names the pattern for a name that
+    only matches a banned pattern. Both ignore case, and `[naming].allow_names` exempts a
+    name from both. An own `[naming].banned_names` list is a full override of the built-in
+    ban, so the built-in patterns go with it unless `[naming].banned_patterns` is set.
+    """
+    if not spec.ban_generic_names:
+        return lambda name: None
+
+    allowed = frozenset(name.lower() for name in spec.allow_names)
+    raw_banned = spec.banned_names if spec.banned_names is not None else DEFAULT_BANNED_NAMES
+    banned = frozenset(name.lower() for name in raw_banned) - allowed
+    if spec.banned_patterns is not None:
+        patterns, origin = spec.banned_patterns, "'{}' in [naming].banned_patterns"
+    elif spec.banned_names is None:
+        patterns, origin = DEFAULT_BANNED_PATTERNS, "the built-in banned pattern '{}'"
+    else:
+        patterns, origin = (), ""
+    compiled = [(re.compile(pattern, re.IGNORECASE), pattern) for pattern in patterns]
+
+    def _note(name: str) -> str | None:
+        lowered = name.lower()
+        if lowered in allowed:
+            return None
+        if lowered in banned:
+            return ""
+        for pattern_re, pattern in compiled:
+            if pattern_re.fullmatch(name) is not None:
+                return f" It matches {origin.format(pattern)}."
+        return None
+
+    return _note
 
 
 def _names_inside(rel_dir: str, spec: StructureSpec) -> tuple[bool, str]:
@@ -173,13 +215,7 @@ def _check_code_roots(root: Path, spec: StructureSpec) -> list[Diagnostic]:
     files do not count as code.
     """
     diagnostics: list[Diagnostic] = []
-    raw_banned = spec.banned_names if spec.banned_names is not None else DEFAULT_BANNED_NAMES
-    active_banned: frozenset[str] = (
-        frozenset(name.lower() for name in raw_banned)
-        - frozenset(name.lower() for name in spec.allow_names)
-        if spec.ban_generic_names
-        else frozenset()
-    )
+    junk_drawer_note = _junk_drawer_notes(spec)
     code_extensions = frozenset(ext.lower() for ext in spec.code_extensions)
     source_rels = {rel for _path, rel in _resolve_source_roots(root, spec)}
 
@@ -187,7 +223,8 @@ def _check_code_roots(root: Path, spec: StructureSpec) -> list[Diagnostic]:
     checked_files: set[str] = set()
 
     def _judge_dir(name: str, child_rel: str, code_case: str) -> None:
-        if name.lower() in active_banned:
+        note = junk_drawer_note(name)
+        if note is not None:
             diagnostics.append(
                 Diagnostic(
                     rule="RL007",
@@ -195,7 +232,7 @@ def _check_code_roots(root: Path, spec: StructureSpec) -> list[Diagnostic]:
                     line=1,
                     message=(
                         f"Junk-drawer name '{name}' in '{child_rel}' "
-                        "hides directory responsibility."
+                        f"hides directory responsibility.{note}"
                     ),
                     fix=(
                         f"Rename '{child_rel}' to a descriptive domain or verb-noun "
@@ -226,7 +263,8 @@ def _check_code_roots(root: Path, spec: StructureSpec) -> list[Diagnostic]:
         stem = entry.stem
         if _is_dunder_stem(stem):
             return
-        if stem.lower() in active_banned:
+        note = junk_drawer_note(stem)
+        if note is not None:
             diagnostics.append(
                 Diagnostic(
                     rule="RL007",
@@ -234,7 +272,7 @@ def _check_code_roots(root: Path, spec: StructureSpec) -> list[Diagnostic]:
                     line=1,
                     message=(
                         f"Junk-drawer name '{stem}' in '{child_rel}' "
-                        "hides module responsibility."
+                        f"hides module responsibility.{note}"
                     ),
                     fix=(
                         f"Rename '{child_rel}' to a descriptive domain or verb-noun name "
