@@ -722,7 +722,7 @@ def test_open_folders_share_one_line_in_the_backlog(tmp_path: Path) -> None:
     backlog = output[output.index("Findings already in this repository") :].splitlines()
     assert "0 error(s), 12 advice" in backlog[0]
     assert len(backlog) == 3
-    assert backlog[2].startswith("  RL009  structure.toml (advice)  12 folders accept any file")
+    assert backlog[2].startswith("  RL009  (advice)  12 folders accept any file")
     assert "docs/topic_00" in backlog[2] and "docs/topic_11" not in backlog[2]
     assert "`repo-lint --all --rules RL009`" in backlog[2]
 

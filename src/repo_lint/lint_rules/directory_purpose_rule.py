@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import tomllib
 from pathlib import Path
 
 from repo_lint.data_models import LEVEL_ADVICE, Diagnostic, StructureSpec
@@ -8,7 +7,7 @@ from repo_lint.repo_config import (
     is_excluded,
     is_governed_structural_dir,
     is_skipped_dir_name,
-    normalize_rel_path,
+    names_inside,
 )
 
 ROUTER_ALLOWED_FILES: frozenset[str] = frozenset({
@@ -295,100 +294,59 @@ def check_rl001(root: Path, spec: StructureSpec | None) -> list[Diagnostic]:
     return diagnostics
 
 
-def _closed_by_layers(spec: StructureSpec) -> set[str]:
-    """Package folders where RL005 refuses a module without a place in the import order."""
+def _is_closed_by_layers(rel: str, spec: StructureSpec) -> bool:
+    """True for a package or unit folder where RL005 refuses a module without a place."""
     layers = spec.layers
-    if layers is None or not layers.package:
-        return set()
-    package_dir = f"src/{layers.package}"
-    closed = {
-        f"{package_dir}/{unit}" for unit, inner in layers.inside.items() if inner.require_all_units
-    }
-    if layers.require_all_units:
-        closed.add(package_dir)
-    return closed
-
-
-def _naming_is_off(rel: str, spec: StructureSpec) -> bool:
-    """True when the nearest `naming` at or above `rel` is false, so no pattern can apply."""
     parts = rel.split("/")
-    for depth in range(len(parts), 0, -1):
-        dspec = spec.dirs.get("/".join(parts[:depth]))
-        if dspec is not None and dspec.naming is not None:
-            return not dspec.naming
-    return False
+    if layers is None or parts[0] != "src" or len(parts) not in {2, 3}:
+        return False
+    if layers.package and parts[1] != layers.package:
+        return False
+    if len(parts) == 2:
+        return layers.require_all_units
+    inner = layers.inside.get(parts[2])
+    return inner is not None and inner.require_all_units
 
 
-def _declaration_lines(root: Path) -> dict[str, int]:
-    """Map each folder to the 1-based line of `structure.toml` that declares it.
+def _is_open(rel: str, spec: StructureSpec) -> bool:
+    dspec = spec.dirs.get(rel)
+    if dspec is not None and (dspec.open or dspec.file_pattern is not None):
+        return False
+    naming_on, _code_case = names_inside(rel, spec)
+    return not (_is_router(spec, rel) or _is_closed_by_layers(rel, spec) or not naming_on)
 
-    A `[dirs."<path>"]` header wins over a `[roots.purpose]` line for the same folder. Only
-    headers and keys that stand on a line of their own are found.
+
+def find_open_folders(spec: StructureSpec) -> list[str]:
+    """Return the declared folders with no setting that says which files they accept.
+
+    The specification is judged, not the files: a folder that does not exist yet counts.
     """
-    try:
-        text = (root / "structure.toml").read_text(encoding="utf-8")
-    except (OSError, ValueError):
-        return {}
-    header_lines: dict[str, int] = {}
-    purpose_lines: dict[str, int] = {}
-    in_root_purposes = False
-    for number, line in enumerate(text.splitlines(), start=1):
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        try:
-            parsed = tomllib.loads(stripped)
-        except tomllib.TOMLDecodeError:
-            continue
-        if stripped.startswith("["):
-            roots = parsed.get("roots")
-            in_root_purposes = isinstance(roots, dict) and "purpose" in roots
-            dirs = parsed.get("dirs")
-            if isinstance(dirs, dict):
-                for name in dirs:
-                    header_lines.setdefault(normalize_rel_path(name), number)
-        elif in_root_purposes:
-            for name in parsed:
-                purpose_lines.setdefault(normalize_rel_path(name), number)
-    return purpose_lines | header_lines
+    return [
+        rel
+        for rel in sorted({*spec.dirs, *spec.root_purposes})
+        if _is_open(rel, spec) and not is_excluded(rel, spec)
+    ]
 
 
 def check_rl009(root: Path, spec: StructureSpec | None) -> list[Diagnostic]:
-    """Point out declared folders with no setting that says which files they accept.
-
-    The contract is judged, not the files on disk: a folder that does not exist yet counts.
-    """
+    """Point out open folders."""
     if spec is None:
         return []
-
-    closed_by_layers = _closed_by_layers(spec)
-    lines = _declaration_lines(root)
-    diagnostics: list[Diagnostic] = []
-    for rel in sorted({*spec.dirs, *spec.root_purposes}):
-        dspec = spec.dirs.get(rel)
-        if (
-            _is_router(spec, rel)
-            or (dspec is not None and (dspec.open or dspec.file_pattern is not None))
-            or rel in closed_by_layers
-            or _naming_is_off(rel, spec)
-            or is_excluded(rel, spec)
-        ):
-            continue
-        diagnostics.append(
-            Diagnostic(
-                rule="RL009",
-                path="structure.toml",
-                line=lines.get(rel, 1),
-                message=(
-                    f"Open folder '{rel}': no setting says which files it accepts, so a "
-                    "misplaced file there is never reported."
-                ),
-                fix=(
-                    f'In [dirs."{rel}"] in structure.toml, set file_pattern to the file names '
-                    'that belong there, or role = "router" when it holds only subfolders; '
-                    "set open = true when any file may go there."
-                ),
-                level=LEVEL_ADVICE,
-            )
+    return [
+        Diagnostic(
+            rule="RL009",
+            path=rel,
+            line=1,
+            message=(
+                f"Open folder '{rel}': no setting in structure.toml says which files it "
+                "accepts, so a misplaced file there is never reported."
+            ),
+            fix=(
+                f'In [dirs."{rel}"] in structure.toml, set file_pattern to the file names '
+                'that belong there, or role = "router" when it holds only subfolders; '
+                "set open = true when any file may go there."
+            ),
+            level=LEVEL_ADVICE,
         )
-    return diagnostics
+        for rel in find_open_folders(spec)
+    ]

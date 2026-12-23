@@ -28,12 +28,12 @@ def _finding_line(diag: Diagnostic) -> str:
 
 
 def _open_folders_line(findings: list[Diagnostic], all_command: str) -> str:
-    """Return one line for all open folders: they describe the contract, not one file each."""
-    names = [diag.message.split("'")[1] for diag in findings[:MAX_NAMED_OPEN_FOLDERS]]
+    """Return one line for all open folders: they concern `structure.toml`, not the files."""
+    names = [diag.path for diag in findings[:MAX_NAMED_OPEN_FOLDERS]]
     more = ", ..." if len(findings) > len(names) else ""
     noun = "folder accepts" if len(findings) == 1 else "folders accept"
     return (
-        f"  {OPEN_FOLDER_RULE}  structure.toml (advice)  {len(findings)} {noun} any file, so a "
+        f"  {OPEN_FOLDER_RULE}  (advice)  {len(findings)} {noun} any file, so a "
         f"misplaced file there is not reported: {', '.join(names)}{more} "
         f"(`{all_command} --rules {OPEN_FOLDER_RULE}` lists them)"
     )

@@ -29,7 +29,7 @@ def _findings(
     return code, json.loads(capsys.readouterr().out)["diagnostics"]
 
 
-def test_a_folder_with_only_a_purpose_is_advice_on_its_own_line(
+def test_a_folder_with_only_a_purpose_is_advice_on_that_folder(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _write(tmp_path, "structure.toml", ROOTS + '[dirs."docs"]\npurpose = "Guides."\n')
@@ -37,7 +37,7 @@ def test_a_folder_with_only_a_purpose_is_advice_on_its_own_line(
     code, found = _findings(tmp_path, capsys)
 
     assert code == 0
-    assert [(d["path"], d["line"], d["level"]) for d in found] == [("structure.toml", 4, "advice")]
+    assert [(d["path"], d["line"], d["level"]) for d in found] == [("docs", 1, "advice")]
     assert "'docs'" in str(found[0]["message"])
     for setting in ("file_pattern", 'role = "router"', "open = true"):
         assert setting in str(found[0]["fix"])
@@ -50,7 +50,7 @@ def test_a_root_with_only_a_root_purpose_is_reported(
 
     _, found = _findings(tmp_path, capsys)
 
-    assert [d["line"] for d in found] == [5]
+    assert [d["path"] for d in found] == ["docs"]
 
 
 @pytest.mark.parametrize(
@@ -89,13 +89,14 @@ def test_open_covers_one_folder_and_not_its_subfolders(
 
     _, found = _findings(tmp_path, capsys)
 
-    assert [d["line"] for d in found] == [7]
+    assert [d["path"] for d in found] == ["archive/2020"]
 
 
+@pytest.mark.parametrize("package", ['package = "app"\n', ""])
 def test_units_that_all_need_a_place_in_the_layer_order_close_their_folder(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], package: str
 ) -> None:
-    toml = """[dirs."src/app"]
+    toml = f"""[dirs."src/app"]
 purpose = "Package."
 
 [dirs."src/app/core"]
@@ -105,8 +106,7 @@ purpose = "Unit with an inner order."
 purpose = "Unit without one."
 
 [layers]
-package = "app"
-require_all_units = true
+{package}require_all_units = true
 
 [layers.inside."core"]
 require_all_units = true
@@ -115,7 +115,7 @@ require_all_units = true
 
     _, found = _findings(tmp_path, capsys)
 
-    assert [d["line"] for d in found] == [10]
+    assert [d["path"] for d in found] == ["src/app/views"]
 
 
 def test_an_excluded_folder_is_not_reported(
@@ -136,25 +136,64 @@ def test_the_rule_can_be_raised_to_an_error(
     assert _findings(tmp_path, capsys)[0] == 1
 
 
-def test_diff_reports_only_folders_added_to_the_contract(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+OLD_SPEC = """[roots]
+allowed = ["src", "docs", "archive"]
+
+[dirs."docs"]
+purpose = "Open from before."
+
+[dirs."archive"]
+purpose = "Notes."
+file_pattern = "^note"
+"""
+
+
+def _committed_repo(repo: Path, spec: str | None) -> None:
     def git(*args: str) -> None:
         identity = ("-c", "user.name=t", "-c", "user.email=t@example.com")
-        subprocess.run(["git", *identity, *args], cwd=tmp_path, capture_output=True, check=True)
+        subprocess.run(["git", *identity, *args], cwd=repo, capture_output=True, check=True)
 
-    contract = ROOTS + '[dirs."docs"]\npurpose = "Guides."\n'
-    _write(tmp_path, "structure.toml", contract)
+    _write(repo, "README.md", "start\n")
+    if spec is not None:
+        _write(repo, "structure.toml", spec)
     git("init", "-q")
     git("add", ".")
     git("commit", "-qm", "start")
-    _write(tmp_path, "docs/note.md", "New file in the old open folder.\n")
-    assert _findings(tmp_path, capsys, "--diff", "HEAD") == (0, [])
 
-    _write(tmp_path, "structure.toml", contract + '\n[dirs."src/app"]\npurpose = "Package."\n')
+
+@pytest.mark.parametrize(
+    ("spec", "opened"),
+    [
+        (OLD_SPEC, []),
+        (OLD_SPEC.replace("Open from before", "Reworded"), []),
+        (OLD_SPEC + '\n[dirs."src/app"]\npurpose = "Package."\n', ["src/app"]),
+        (OLD_SPEC + '\n[dirs]\nsrc = { purpose = "Package." }\n', ["src"]),
+        (OLD_SPEC.replace('file_pattern = "^note"\n', ""), ["archive"]),
+    ],
+    ids=["same", "reworded", "added", "added inline", "pattern removed"],
+)
+def test_diff_reports_only_folders_that_were_not_open_before(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], spec: str, opened: list[str]
+) -> None:
+    _committed_repo(tmp_path, OLD_SPEC)
+    _write(tmp_path, "docs/note.md", "New file in the old open folder.\n")
+    _write(tmp_path, "structure.toml", spec)
 
     _, found = _findings(tmp_path, capsys, "--diff", "HEAD")
-    assert [d["line"] for d in found] == [7]
+
+    assert [d["path"] for d in found] == opened
+
+
+@pytest.mark.parametrize("earlier", [None, "[roots\nallowed = "], ids=["absent", "unreadable"])
+def test_diff_reports_every_open_folder_without_a_usable_earlier_specification(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], earlier: str | None
+) -> None:
+    _committed_repo(tmp_path, earlier)
+    _write(tmp_path, "structure.toml", OLD_SPEC)
+
+    _, found = _findings(tmp_path, capsys, "--diff", "HEAD")
+
+    assert [d["path"] for d in found] == ["docs"]
 
 
 @pytest.mark.parametrize(

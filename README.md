@@ -180,7 +180,7 @@ In `--json`, `total` and `counts` include advice. Use the exit code to decide wh
 
 ## `structure.toml` reference
 
-All tables in `structure.toml` are optional. When `structure.toml` is absent, `RL001` is a no-op and `RL005` only reports import loops, `RL009` is a no-op too, while `RL002`, `RL003`, `RL004`, `RL006`, `RL007`, and `RL008` run with safe defaults. Invalid TOML, wrong types, limits `< 1`, invalid naming cases, invalid `[lint.levels]` values, a path in `[layout].package_root_banned_files`, `[lint].ruff_select` together with `[lint].ruff_extend_select`, or invalid regexes exit `2`.
+All tables in `structure.toml` are optional. When `structure.toml` is absent, `RL001` and `RL009` are no-ops and `RL005` only reports import loops, while `RL002`, `RL003`, `RL004`, `RL006`, `RL007`, and `RL008` run with safe defaults. Invalid TOML, wrong types, limits `< 1`, invalid naming cases, invalid `[lint.levels]` values, a path in `[layout].package_root_banned_files`, `[lint].ruff_select` together with `[lint].ruff_extend_select`, or invalid regexes exit `2`.
 
 Built-in exclusions always skip dot-files/dot-directories (`.git`, `.github`, `.venv`, `.scratch`, etc.), common build/cache directories (`__pycache__`, `.pytest_cache`, `.ruff_cache`, `.mypy_cache`, `node_modules`, `dist`, `build`), and Git-ignored paths inside Git repositories (disable via `[lint].respect_gitignore = false`). To lint chosen dot-directories, list them in `[lint].include_dot_dirs` (see [Linting dot-folders](#linting-dot-folders)).
 
@@ -361,13 +361,13 @@ children_need_purpose = false   # the topic folders under docs/ need none
 
 ### Open folders (`RL009`)
 
-A `purpose` is only text: a folder with a purpose and nothing else accepts any file, and a run with 0 findings then says little about whether files sit where they should. `RL009` points out each such folder, at level `advice`, on the line of `structure.toml` that declares it. A folder is not open when one of these holds:
+A `purpose` is only text: a folder with a purpose and nothing else accepts any file, and a run with 0 findings then says little about whether files sit where they should. `RL009` points out each such folder at level `advice`. A folder is not open when one of these holds:
 
 | Setting | What it says |
 |---|---|
 | `file_pattern` | Which file names belong in the folder |
 | `role = "router"` or `allow_files = false` | The folder holds only subfolders |
-| `require_all_units = true` in `[layers]`, or in `[layers.inside."<unit>"]` | Every module in the package folder `src/<package>`, or in that unit's folder, needs a place in the import order. Needs `[layers].package` |
+| `require_all_units = true` in `[layers]`, or in `[layers.inside."<unit>"]` | Every module in the package folder `src/<package>`, or in that unit's folder, needs a place in the import order. |
 | `naming = false` on the folder or one above it | Names there are not judged, so no pattern can apply |
 | `open = true` | The folder is open on purpose, such as an archive |
 
@@ -378,8 +378,8 @@ open = true
 ```
 
 - `open` covers one folder, not its subfolders, like the patterns. `--map` shows it as `[open]`. Together with `file_pattern`, `role = "router"` or `allow_files = false` it exits `2`.
-- The rule reads the contract, not the files: a declared folder that does not exist yet counts, and a folder that is not declared in `structure.toml` is not seen.
-- `--diff` and the stop hook report a folder only when the line that declares it is new or changed, so an old contract with many open folders stays quiet. The session-start hook puts all of them on one line.
+- The rule reads `structure.toml`, not the files: a declared folder that does not exist yet counts, and a folder that is not declared in `structure.toml` is not seen.
+- `--diff` and the stop hook report a folder only when it was not open in the earlier `structure.toml`: it is new there, or lost the setting that closed it. A repository that already has many open folders stays quiet. The session-start hook puts all of them on one line.
 - To require that every folder is closed or marked open, set `RL009 = "error"` in `[lint.levels]`.
 
 ### Files at the repository root (`RL002`)
@@ -443,10 +443,6 @@ What `RL007` judges inside the naming scope:
 | `naming` | boolean | `false` marks the folder as not code (a template tree copied out to users, fixtures): no `RL007` finding for any name inside it, including `docs_case` and `file_pattern` / `subdir_pattern`, and its files do not count as code for the folders above it. Every other rule still sees the folder. |
 
 ```toml
-[dirs."archive"]
-purpose = "Finished projects, kept as they were."
-open = true                    # RL009: accepts any file on purpose
-
 [dirs."scripts"]
 purpose = "Scripts run by path, never imported."
 code_case = "kebab-case"   # my-script.py is fine here; utils.py is still a junk-drawer name

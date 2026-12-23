@@ -10,6 +10,7 @@ from repo_lint.lint_rules.directory_purpose_rule import (
     FLATNESS_EXEMPT_SEGMENTS,
     check_rl001,
     check_rl009,
+    find_open_folders,
 )
 from repo_lint.lint_rules.import_layers_rule import build_unit_import_graph, check_rl005
 from repo_lint.lint_rules.pass_through_module_rule import check_rl008
@@ -43,7 +44,7 @@ RULE_TITLES: dict[str, str] = {
     "RL009": "Open folders",
 }
 
-LINE_SCOPED_RULES: frozenset[str] = frozenset({"RL004", "RL005", "RL006", "RL009"})
+LINE_SCOPED_RULES: frozenset[str] = frozenset({"RL004", "RL005", "RL006"})
 
 
 RULE_CHECKS: dict[str, RuleCheck] = {
@@ -65,4 +66,5 @@ __all__ = [
     "RULE_CHECKS",
     "RULE_TITLES",
     "build_unit_import_graph",
+    "find_open_folders",
 ]

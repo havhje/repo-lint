@@ -3,18 +3,20 @@ from __future__ import annotations
 import re
 import subprocess
 import sys
+import tomllib
 from collections.abc import Iterable, Sequence
 from dataclasses import replace
 from pathlib import Path
 
 from repo_lint.data_models import (
+    ConfigError,
     Diagnostic,
     DiffScope,
     StructureSpec,
     ToolExecutionError,
 )
-from repo_lint.lint_rules import FLATNESS_EXEMPT_SEGMENTS, LINE_SCOPED_RULES
-from repo_lint.repo_config import is_excluded, normalize_rel_path
+from repo_lint.lint_rules import FLATNESS_EXEMPT_SEGMENTS, LINE_SCOPED_RULES, find_open_folders
+from repo_lint.repo_config import build_structure_spec, is_excluded, normalize_rel_path
 
 _HUNK_HEADER_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 
@@ -145,11 +147,14 @@ def compute_diff_scope(root: Path, ref: str) -> DiffScope:
     for added_path in added_files:
         changed_lines.setdefault(added_path, set())
 
+    base_spec_proc = _run_git(root, ["show", f"{base_ref}:./structure.toml"])
+
     return DiffScope(
         changed_lines=changed_lines,
         untracked_files=untracked_files,
         deleted_files=deleted_files,
         added_files=added_files,
+        base_structure_toml=base_spec_proc.stdout if base_spec_proc.returncode == 0 else None,
     )
 
 
@@ -188,6 +193,17 @@ def _floor_standing_changed(dir_path: str, scope: DiffScope, spec: StructureSpec
     return added_direct != deleted_direct or added_nested > 0 or deleted_nested > 0
 
 
+def _open_folders_before(scope: DiffScope) -> frozenset[str]:
+    """Folders that were open in the earlier `structure.toml`; none when it cannot be used."""
+    if scope.base_structure_toml is None:
+        return frozenset()
+    try:
+        spec = build_structure_spec(tomllib.loads(scope.base_structure_toml))
+    except (tomllib.TOMLDecodeError, ConfigError):
+        return frozenset()
+    return frozenset(find_open_folders(spec))
+
+
 def filter_diagnostics_for_diff(
     diagnostics: Sequence[Diagnostic],
     scope: DiffScope,
@@ -200,6 +216,7 @@ def filter_diagnostics_for_diff(
     all_touched_files = scope.all_touched_files
     kept: list[Diagnostic] = []
     moved = False
+    open_before = _open_folders_before(scope)
 
     for diag in diagnostics:
         norm_path = normalize_rel_path(diag.path)
@@ -217,6 +234,11 @@ def filter_diagnostics_for_diff(
                     kept.append(replace(diag, path=other_path, line=other_line))
                     moved = True
                     break
+            continue
+
+        if diag.rule == "RL009":
+            if norm_path not in open_before:
+                kept.append(diag)
             continue
 
         if diag.rule == "RL001" and diag.message.startswith("Flatness cap exceeded:"):
