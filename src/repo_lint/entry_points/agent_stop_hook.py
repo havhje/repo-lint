@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -12,10 +11,15 @@ from typing import Any, TextIO
 from repo_lint.data_models import (
     LEVEL_ADVICE,
     ConfigError,
-    DiffScope,
     LintResult,
     ToolDiffResult,
     ToolExecutionError,
+)
+from repo_lint.entry_points.checked_commit_record import (
+    SPEC_FILE_NAME,
+    git_folder,
+    mark_checked,
+    unchecked_scope,
 )
 from repo_lint.entry_points.hook_output_stream import write_utf8_or_silence
 from repo_lint.entry_points.shown_advice_record import (
@@ -26,14 +30,13 @@ from repo_lint.entry_points.shown_advice_record import (
 )
 from repo_lint.lint_rules import ALL_RULES
 from repo_lint.lint_run import (
-    compute_diff_scope,
     filter_diagnostics_for_diff,
     format_human,
     run_ruff_diff,
     run_rules,
     run_ty_diff,
 )
-from repo_lint.repo_config import load_structure_spec, normalize_rel_path
+from repo_lint.repo_config import load_structure_spec
 
 MAX_REASON_CHARS = 6000
 MAX_WARNING_DETAIL_CHARS = 300
@@ -43,7 +46,7 @@ WARNING_HARNESSES: frozenset[str] = frozenset({"claude", "codex"})
 
 @dataclass(frozen=True)
 class StopHookAnswer:
-    """What the stop hook has to say about the uncommitted changes.
+    """What the stop hook has to say about the changes since the last clean check.
 
     `reason` is handed back to the agent, which gets one more turn. `warnings` name checks
     that could not run; they are shown and never keep the agent going on their own.
@@ -105,74 +108,17 @@ def find_governed_root(start: Path) -> Path | None:
         current = parent
 
 
-def _run_git(root: Path, args: Sequence[str]) -> subprocess.CompletedProcess[str] | None:
-    try:
-        return subprocess.run(
-            ["git", "-c", "core.quotepath=false", *args],
-            cwd=root,
-            capture_output=True,
-            # Decode as Python decodes file names, so paths equal those a directory walk returns.
-            encoding=sys.getfilesystemencoding(),
-            errors="surrogateescape",
-            check=False,
-        )
-    except OSError:
-        return None
-
-
-def has_uncommitted_changes(root: Path) -> bool:
-    """Return True if `root` is a git repository with uncommitted or untracked changes."""
-    proc = _run_git(root, ["status", "--porcelain"])
-    if proc is None or proc.returncode != 0:
-        return False
-    return bool(proc.stdout.strip())
-
-
-def _has_head_commit(root: Path) -> bool:
-    proc = _run_git(root, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])
-    return proc is not None and proc.returncode == 0
-
-
-def _unborn_head_diff_scope(root: Path) -> DiffScope | None:
-    """Build a diff scope for a git repository with no commits yet."""
-    untracked_proc = _run_git(root, ["ls-files", "--others", "--exclude-standard"])
-    staged_proc = _run_git(root, ["ls-files", "--cached"])
-    if untracked_proc is None or untracked_proc.returncode != 0:
-        return None
-    if staged_proc is None or staged_proc.returncode != 0:
-        return None
-
-    candidates: set[str] = set()
-    for stdout in (untracked_proc.stdout, staged_proc.stdout):
-        for raw_line in stdout.splitlines():
-            norm = normalize_rel_path(raw_line.strip())
-            if norm:
-                candidates.add(norm)
-
-    return DiffScope(
-        changed_lines={},
-        untracked_files=frozenset(candidates),
-        deleted_files=frozenset(),
-        added_files=frozenset(),
-    )
-
-
-def _has_uncommitted_structure_toml(root: Path) -> bool:
-    proc = _run_git(root, ["status", "--porcelain", "--", "structure.toml"])
-    return proc is not None and proc.returncode == 0 and bool(proc.stdout.strip())
-
-
-def _unusable_config_answer(root: Path, error: object) -> StopHookAnswer:
+def _unusable_config_answer(root: Path, error: object, *, touched: bool) -> StopHookAnswer:
     """Hand an unusable `structure.toml` back when the change touched it, else only warn."""
     text = unusable_config_text(root, error)
-    if _has_uncommitted_structure_toml(root):
+    if touched:
         return StopHookAnswer(reason=text)
     return StopHookAnswer(warnings=(text,))
 
 
 def _changes_not_read(root: Path, error: object) -> str:
     return (
-        f"repo-lint could not read the uncommitted changes in {root}, so nothing was "
+        f"repo-lint could not read the changes in {root}, so nothing was "
         f"checked: {short_detail(error)}"
     )
 
@@ -186,16 +132,17 @@ def _tool_did_not_run(tool: str, result: ToolDiffResult) -> str:
 
 def _shown_advice_file(root: Path) -> Path | None:
     """Return the record of advice already handed back; it sits in the git folder, untracked."""
-    proc = _run_git(root, ["rev-parse", "--absolute-git-dir"])
-    if proc is None or proc.returncode != 0 or not proc.stdout.strip():
-        return None
-    return Path(proc.stdout.strip()) / RECORD_FILE_NAME
+    folder = git_folder(root)
+    return folder / RECORD_FILE_NAME if folder is not None else None
 
 
-def _truncate_reason(text: str, max_chars: int = MAX_REASON_CHARS) -> str:
+def _truncate_reason(text: str, ref: str, max_chars: int = MAX_REASON_CHARS) -> str:
     if len(text) <= max_chars:
         return text
-    suffix = "\n... (truncated; run `repo-lint --diff HEAD --check-ruff-diff --check-ty-diff`)"
+    command = f"repo-lint --diff {ref} --check-ruff-diff --check-ty-diff"
+    if ref == "unborn":
+        command = "repo-lint --all"
+    suffix = f"\n... (truncated; run `{command}`)"
     cutoff = max(0, max_chars - len(suffix))
     return text[:cutoff].rstrip() + suffix
 
@@ -203,13 +150,14 @@ def _truncate_reason(text: str, max_chars: int = MAX_REASON_CHARS) -> str:
 def _format_remediation(result: LintResult) -> str:
     if result.has_errors:
         header = (
-            "End-of-turn quality check found uncommitted lint/type issues. "
-            "Fix these findings before finishing (run `repo-lint --map` to inspect "
+            "End-of-turn quality check found lint/type issues in your changes. "
+            "Fix these findings before finishing, also those in work you already "
+            "committed (run `repo-lint --map` to inspect "
             "allowed folders, router boundaries, and naming rules):"
         )
     else:
         header = (
-            "End-of-turn quality check found advice only on uncommitted changes. "
+            "End-of-turn quality check found advice only on your changes. "
             "Advice comes from heuristics and does not fail the run: apply it where it "
             "is right, then finish (run `repo-lint --map` to inspect allowed folders, "
             "router boundaries, and naming rules):"
@@ -226,15 +174,17 @@ def evaluate_stop_hook(
     include_advice: bool = True,
     advice_once: bool = False,
 ) -> StopHookAnswer:
-    """Evaluate uncommitted changes in a governed repo and return what to hand back.
+    """Evaluate the changes not checked yet in a governed repo and return what to hand back.
 
-    Outside a governed repo, and with nothing uncommitted, the answer is empty. Inside one,
-    a check that could not run is named in `warnings`; an unusable `structure.toml` is
-    handed back as the reason when the uncommitted changes touch it.
+    The changes are the uncommitted ones and the user's own commits since the last check
+    without errors (see `unchecked_scope`). Outside a governed repo, and with nothing to
+    check, the answer is empty. Inside one, a check that could not run is named in
+    `warnings`; an unusable `structure.toml` is handed back as the reason when the changes
+    touch it.
 
     Advice findings are handed back with the errors unless `include_advice` is off. With
     `advice_once`, an advice finding is handed back one time only: later calls leave it out
-    for as long as it stays in the uncommitted changes, so advice the agent chose not to
+    for as long as it stays in the changes, so advice the agent chose not to
     apply does not come back at the end of every turn. Errors are always handed back.
     """
     silent = StopHookAnswer()
@@ -242,35 +192,28 @@ def evaluate_stop_hook(
     if root is None:
         return silent
 
-    if not has_uncommitted_changes(root):
+    try:
+        scope, ref = unchecked_scope(root)
+    except ToolExecutionError as exc:
+        return StopHookAnswer(warnings=(_changes_not_read(root, exc),))
+    if scope is None:
+        return StopHookAnswer(warnings=(_changes_not_read(root, "git ls-files failed"),))
+    if not scope.all_touched_files:
+        mark_checked(root)
         return silent
 
+    spec_touched = SPEC_FILE_NAME in scope.all_touched_files
     try:
         spec = load_structure_spec(root)
     except ConfigError as exc:
-        return _unusable_config_answer(root, exc)
+        return _unusable_config_answer(root, exc, touched=spec_touched)
     if spec is None:
-        return silent
-
-    if _has_head_commit(root):
-        try:
-            scope = compute_diff_scope(root, "HEAD")
-        except ToolExecutionError as exc:
-            return StopHookAnswer(warnings=(_changes_not_read(root, exc),))
-        mode = "diff:HEAD"
-    else:
-        scope = _unborn_head_diff_scope(root)
-        if scope is None:
-            return StopHookAnswer(warnings=(_changes_not_read(root, "git ls-files failed"),))
-        mode = "diff:unborn"
-
-    if not scope.all_touched_files:
         return silent
 
     try:
         all_diags = run_rules(root, ALL_RULES, spec=spec)
     except ConfigError as exc:
-        return _unusable_config_answer(root, exc)
+        return _unusable_config_answer(root, exc, touched=spec_touched)
     except ToolExecutionError as exc:
         return StopHookAnswer(
             warnings=(f"repo-lint could not run its rules in {root}: {short_detail(exc)}",)
@@ -316,6 +259,8 @@ def evaluate_stop_hook(
             warnings.append(_tool_did_not_run("ty", raw_ty))
 
     if not diagnostics and ruff_diff is None and ty_diff is None:
+        if not warnings:
+            mark_checked(root)
         return StopHookAnswer(warnings=tuple(warnings))
 
     counts = {
@@ -323,7 +268,7 @@ def evaluate_stop_hook(
         for rule_id in ALL_RULES
     }
     result = LintResult(
-        mode=mode,
+        mode=f"diff:{ref}",
         root=root,
         rules=ALL_RULES,
         diagnostics=tuple(diagnostics),
@@ -332,10 +277,13 @@ def evaluate_stop_hook(
         ty_diff=ty_diff,
     )
     reason = _format_remediation(result)
-    if record_file is not None and new_advice_keys and len(reason) <= MAX_REASON_CHARS:
+    shown_whole = len(reason) <= MAX_REASON_CHARS
+    if shown_whole and not result.has_errors and not warnings:
+        mark_checked(root)
+    if record_file is not None and new_advice_keys and shown_whole:
         # A cut-off report may have lost its advice, so it is only recorded when shown whole.
         write_shown_keys(record_file, [*repeated_keys, *new_advice_keys])
-    return StopHookAnswer(reason=_truncate_reason(reason), warnings=tuple(warnings))
+    return StopHookAnswer(reason=_truncate_reason(reason, ref), warnings=tuple(warnings))
 
 
 def should_skip_event(harness: str, payload: dict[str, Any]) -> bool:
