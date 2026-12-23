@@ -12,7 +12,12 @@ from repo_lint.repo_config.path_exclusions import (
     resolve_source_roots,
 )
 from repo_lint.repo_config.structure_map import format_structure_map, structure_map_to_dict
-from repo_lint.repo_config.structure_spec import is_governed_structural_dir, load_structure_spec
+from repo_lint.repo_config.structure_spec import (
+    build_structure_spec,
+    is_governed_structural_dir,
+    load_structure_spec,
+    names_inside,
+)
 from repo_lint.repo_config.unit_exports import (
     UnitExports,
     find_interface_file,
@@ -23,6 +28,7 @@ __all__ = [
     "SKIP_DIRS",
     "UnitExports",
     "attach_gitignore_exclusions",
+    "build_structure_spec",
     "find_interface_file",
     "format_structure_map",
     "is_excluded",
@@ -30,6 +36,7 @@ __all__ = [
     "is_skipped_dir_name",
     "iter_source_python_files",
     "load_structure_spec",
+    "names_inside",
     "normalize_rel_path",
     "read_unit_exports",
     "resolve_source_roots",

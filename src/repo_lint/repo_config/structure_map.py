@@ -141,6 +141,8 @@ def _format_tree(spec: StructureSpec) -> list[str]:
         tokens: list[str] = [f"{indent}{leaf}/"]
         if is_declared_router(dspec):
             tokens.append("[router]")
+        if dspec is not None and dspec.open:
+            tokens.append("[open]")
         if dspec is not None and dspec.max_files is not None:
             tokens.append(f"[max_files={dspec.max_files}]")
         if dspec is not None and dspec.min_files is not None:
@@ -228,6 +230,10 @@ def format_structure_map(
     if spec.naming_paths != DEFAULT_NAMING_PATHS:
         lines.append(f"Naming paths (RL007): {', '.join(spec.naming_paths) or '(none)'}")
 
+    if spec.only_allowed_root_files:
+        allowed = ", ".join(sorted(spec.allow_root_files)) or "(none)"
+        lines.append(f"Extra files allowed at the repository root (RL002): {allowed}")
+
     if spec.facets:
         lines.append("Facets:")
         for facet_name, values in spec.facets.items():
@@ -250,6 +256,8 @@ def _directory_entry(node_path: str, spec: StructureSpec) -> dict[str, object]:
         "purpose": _node_purpose(node_path, spec),
         "router": is_declared_router(dspec),
     }
+    if dspec is not None and dspec.open:
+        entry["open"] = True
     if dspec is not None and dspec.children_need_purpose is not None:
         entry["children_need_purpose"] = dspec.children_need_purpose
     if dspec is not None and dspec.naming is not None:

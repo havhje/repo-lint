@@ -10,7 +10,12 @@ from repo_lint.data_models import (
     Diagnostic,
     StructureSpec,
 )
-from repo_lint.repo_config import is_excluded, is_skipped_dir_name, normalize_rel_path
+from repo_lint.repo_config import (
+    is_excluded,
+    is_skipped_dir_name,
+    names_inside,
+    normalize_rel_path,
+)
 
 CODE_CASE_PATTERNS: dict[str, re.Pattern[str]] = {
     "snake_case": re.compile(r"^[a-z][a-z0-9_]*$"),
@@ -107,31 +112,6 @@ def _junk_drawer_notes(spec: StructureSpec) -> Callable[[str], str | None]:
         return None
 
     return _note
-
-
-def _names_inside(rel_dir: str, spec: StructureSpec) -> tuple[bool, str]:
-    """Return `(naming on, code case)` for the names inside folder `rel_dir`.
-
-    The nearest `[dirs."<path>"]` entry at or above the folder that sets `naming` or
-    `code_case` wins; without one, naming is on and `[naming].code_case` applies.
-    """
-    naming_on: bool | None = None
-    code_case: str | None = None
-    parts = rel_dir.split("/") if rel_dir else []
-    for depth in range(len(parts), 0, -1):
-        dspec = spec.dirs.get("/".join(parts[:depth]))
-        if dspec is None:
-            continue
-        if naming_on is None and dspec.naming is not None:
-            naming_on = dspec.naming
-        if code_case is None and dspec.code_case is not None:
-            code_case = dspec.code_case
-        if naming_on is not None and code_case is not None:
-            break
-    return (
-        naming_on if naming_on is not None else True,
-        code_case if code_case is not None else spec.code_case,
-    )
 
 
 def _under_any(rel: str, folders: set[str]) -> bool:
@@ -311,7 +291,7 @@ def _check_code_roots(root: Path, spec: StructureSpec) -> list[Diagnostic]:
         except OSError:
             return False
 
-        naming_on, code_case = _names_inside(rel_dir, spec)
+        naming_on, code_case = names_inside(rel_dir, spec)
         holds_code = False
         for entry in entries:
             child_rel = f"{rel_dir}/{entry.name}"
@@ -386,7 +366,7 @@ def _check_docs_case(root: Path, spec: StructureSpec) -> list[Diagnostic]:
         except OSError:
             return
 
-        naming_on, _code_case = _names_inside(rel_dir, spec)
+        naming_on, _code_case = names_inside(rel_dir, spec)
         for entry in entries:
             child_rel = f"{rel_dir}/{entry.name}"
             if entry.is_dir():
@@ -453,7 +433,7 @@ def _check_dir_patterns(root: Path, spec: StructureSpec) -> list[Diagnostic]:
     for rel, dspec in sorted(spec.dirs.items()):
         if dspec.file_pattern is None and dspec.subdir_pattern is None:
             continue
-        if is_excluded(rel, spec) or not _names_inside(rel, spec)[0]:
+        if is_excluded(rel, spec) or not names_inside(rel, spec)[0]:
             continue
         target_dir = root / rel
         if not target_dir.is_dir():

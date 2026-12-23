@@ -2,8 +2,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from repo_lint.data_models import Diagnostic, StructureSpec
-from repo_lint.repo_config import is_excluded, is_governed_structural_dir, is_skipped_dir_name
+from repo_lint.data_models import LEVEL_ADVICE, Diagnostic, StructureSpec
+from repo_lint.repo_config import (
+    is_excluded,
+    is_governed_structural_dir,
+    is_skipped_dir_name,
+    names_inside,
+)
 
 ROUTER_ALLOWED_FILES: frozenset[str] = frozenset({
     "__init__.py",
@@ -287,3 +292,61 @@ def check_rl001(root: Path, spec: StructureSpec | None) -> list[Diagnostic]:
         _walk_allowed(root_dir, allowed_root)
 
     return diagnostics
+
+
+def _is_closed_by_layers(rel: str, spec: StructureSpec) -> bool:
+    """True for a package or unit folder where RL005 refuses a module without a place."""
+    layers = spec.layers
+    parts = rel.split("/")
+    if layers is None or parts[0] != "src" or len(parts) not in {2, 3}:
+        return False
+    if layers.package and parts[1] != layers.package:
+        return False
+    if len(parts) == 2:
+        return layers.require_all_units
+    inner = layers.inside.get(parts[2])
+    return inner is not None and inner.require_all_units
+
+
+def _is_open(rel: str, spec: StructureSpec) -> bool:
+    dspec = spec.dirs.get(rel)
+    if dspec is not None and (dspec.open or dspec.file_pattern is not None):
+        return False
+    naming_on, _code_case = names_inside(rel, spec)
+    return not (_is_router(spec, rel) or _is_closed_by_layers(rel, spec) or not naming_on)
+
+
+def find_open_folders(spec: StructureSpec) -> list[str]:
+    """Return the declared folders with no setting that says which files they accept.
+
+    The specification is judged, not the files: a folder that does not exist yet counts.
+    """
+    return [
+        rel
+        for rel in sorted({*spec.dirs, *spec.root_purposes})
+        if _is_open(rel, spec) and not is_excluded(rel, spec)
+    ]
+
+
+def check_rl009(root: Path, spec: StructureSpec | None) -> list[Diagnostic]:
+    """Point out open folders."""
+    if spec is None:
+        return []
+    return [
+        Diagnostic(
+            rule="RL009",
+            path=rel,
+            line=1,
+            message=(
+                f"Open folder '{rel}': no setting in structure.toml says which files it "
+                "accepts, so a misplaced file there is never reported."
+            ),
+            fix=(
+                f'In [dirs."{rel}"] in structure.toml, set file_pattern to the file names '
+                'that belong there, or role = "router" when it holds only subfolders; '
+                "set open = true when any file may go there."
+            ),
+            level=LEVEL_ADVICE,
+        )
+        for rel in find_open_folders(spec)
+    ]

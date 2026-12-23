@@ -8,9 +8,23 @@ from repo_lint.repo_config import is_excluded, normalize_rel_path
 
 ROOT_BANNED_EXTENSIONS: frozenset[str] = frozenset({".py", ".db"})
 
+# Files with a fixed place at the root, accepted under `only_allowed_root_files` without a listing.
+ROOT_STANDARD_FILES: frozenset[str] = frozenset({
+    "README.md",
+    "AGENTS.md",
+    "CLAUDE.md",
+    "structure.toml",
+})
+
 
 def _is_glob_pattern(pattern: str) -> bool:
     return any(ch in pattern for ch in "*?[")
+
+
+def _is_allowed_root_file(name: str, spec: StructureSpec) -> bool:
+    return name in spec.allow_root_files or any(
+        fnmatchcase(name, pattern) for pattern in spec.allow_root_files
+    )
 
 
 def _collect_package_roots(
@@ -179,8 +193,10 @@ def check_rl002(root: Path, spec: StructureSpec | None) -> list[Diagnostic]:
             continue
         if is_excluded(entry.name, active_spec):
             continue
+        if _is_allowed_root_file(entry.name, active_spec):
+            continue
         suffix = entry.suffix.lower()
-        if suffix in ROOT_BANNED_EXTENSIONS and entry.name not in active_spec.allow_root_files:
+        if suffix in ROOT_BANNED_EXTENSIONS:
             diagnostics.append(
                 Diagnostic(
                     rule="RL002",
@@ -193,6 +209,22 @@ def check_rl002(root: Path, spec: StructureSpec | None) -> list[Diagnostic]:
                     fix=(
                         f"Move '{entry.name}' into a package or data directory, or allow it "
                         f"explicitly via [layout].allow_root_files in structure.toml."
+                    ),
+                )
+            )
+        elif active_spec.only_allowed_root_files and entry.name not in ROOT_STANDARD_FILES:
+            diagnostics.append(
+                Diagnostic(
+                    rule="RL002",
+                    path=entry.name,
+                    line=1,
+                    message=(
+                        f"Loose file '{entry.name}' at repository root is not in "
+                        "[layout].allow_root_files, and only_allowed_root_files is on."
+                    ),
+                    fix=(
+                        f"Move '{entry.name}' into the folder it belongs in, or add it to "
+                        "[layout].allow_root_files in structure.toml."
                     ),
                 )
             )

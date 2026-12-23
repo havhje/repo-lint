@@ -335,6 +335,24 @@ def _parse_dirs(dirs_table: dict[str, Any]) -> dict[str, DirSpec]:
             else None
         )
 
+        is_open = _expect_bool(raw_entry["open"], f"{ctx}.open") if "open" in raw_entry else False
+        if is_open:
+            closing = [
+                key
+                for key, closes in (
+                    ("file_pattern", file_pattern is not None),
+                    ("role", role == "router"),
+                    ("allow_files", "allow_files" in raw_entry and not allow_files),
+                )
+                if closes
+            ]
+            if closing:
+                raise ConfigError(
+                    f"{ctx} in structure.toml sets open = true together with "
+                    f"{', '.join(closing)}: open says the folder accepts any file, and "
+                    f"{', '.join(closing)} says it does not. Remove one of them."
+                )
+
         dirs[norm_path] = DirSpec(
             path=norm_path,
             purpose=purpose,
@@ -348,6 +366,7 @@ def _parse_dirs(dirs_table: dict[str, Any]) -> dict[str, DirSpec]:
             code_case=code_case,
             naming=naming,
             children_need_purpose=children_need_purpose,
+            open=is_open,
         )
     return dirs
 
@@ -499,7 +518,11 @@ def load_structure_spec(root: Path) -> StructureSpec | None:
             raw = tomllib.load(handle)
     except (OSError, tomllib.TOMLDecodeError) as exc:
         raise ConfigError(f"Invalid structure.toml at {spec_path}: {exc}") from exc
+    return attach_gitignore_exclusions(root, build_structure_spec(raw))
 
+
+def build_structure_spec(raw: dict[str, Any]) -> StructureSpec:
+    """Build a `StructureSpec` from parsed TOML, without the exclusions from `.gitignore`."""
     roots_table = _expect_table(raw, "roots", "roots")
     allowed_roots = (
         tuple(
@@ -578,6 +601,13 @@ def load_structure_spec(root: Path) -> StructureSpec | None:
         frozenset(_expect_str_list(layout_table["allow_root_files"], "[layout].allow_root_files"))
         if "allow_root_files" in layout_table
         else frozenset()
+    )
+    only_allowed_root_files = (
+        _expect_bool(
+            layout_table["only_allowed_root_files"], "[layout].only_allowed_root_files"
+        )
+        if "only_allowed_root_files" in layout_table
+        else False
     )
     package_roots = (
         tuple(
@@ -708,7 +738,7 @@ def load_structure_spec(root: Path) -> StructureSpec | None:
 
     pass_through_allow = _parse_pass_through_allow(raw)
 
-    spec = StructureSpec(
+    return StructureSpec(
         allowed_roots=allowed_roots,
         ignore_roots=ignore_roots,
         root_purposes=root_purposes,
@@ -720,6 +750,7 @@ def load_structure_spec(root: Path) -> StructureSpec | None:
         code_extensions=code_extensions,
         dirs=dirs,
         allow_root_files=allow_root_files,
+        only_allowed_root_files=only_allowed_root_files,
         package_roots=package_roots,
         package_root_banned_files=package_root_banned_files,
         exclude=exclude,
@@ -745,7 +776,6 @@ def load_structure_spec(root: Path) -> StructureSpec | None:
         layers=layers,
         pass_through_allow=pass_through_allow,
     )
-    return attach_gitignore_exclusions(root, spec)
 
 
 def is_declared_router(dspec: DirSpec | None) -> bool:
@@ -822,3 +852,28 @@ def is_governed_structural_dir(rel: str, spec: StructureSpec, *, root: Path) -> 
         return False
 
     return depth == 2 or parent_is_router
+
+
+def names_inside(rel_dir: str, spec: StructureSpec) -> tuple[bool, str]:
+    """Return `(naming on, code case)` for the names inside folder `rel_dir`.
+
+    The nearest `[dirs."<path>"]` entry at or above the folder that sets `naming` or
+    `code_case` wins; without one, naming is on and `[naming].code_case` applies.
+    """
+    naming_on: bool | None = None
+    code_case: str | None = None
+    parts = rel_dir.split("/") if rel_dir else []
+    for depth in range(len(parts), 0, -1):
+        dspec = spec.dirs.get("/".join(parts[:depth]))
+        if dspec is None:
+            continue
+        if naming_on is None and dspec.naming is not None:
+            naming_on = dspec.naming
+        if code_case is None and dspec.code_case is not None:
+            code_case = dspec.code_case
+        if naming_on is not None and code_case is not None:
+            break
+    return (
+        naming_on if naming_on is not None else True,
+        code_case if code_case is not None else spec.code_case,
+    )

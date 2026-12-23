@@ -16,6 +16,10 @@ _Avoid_: Top folder, root module.
 A grouping-only directory (`role = "router"` or `allow_files = false`) whose job is to route files into child subdirectories rather than hold loose implementation files itself.
 _Avoid_: Container folder, namespace dir.
 
+**Open folder**:
+A folder declared in `structure.toml` with no setting that says which files it accepts, so a misplaced file there is never reported. `RL009` points it out as advice; `open = true` on `[dirs."<path>"]` declares it open on purpose.
+_Avoid_: Unrestricted folder, loose folder.
+
 **Anti-flatness cap**:
 The maximum number of direct code files allowed inside an implementation directory before cohesive modules must be grouped into subpackages (default: 10, excluding `__init__.py` and excluded test/doc/data directories).
 _Avoid_: File limit, max modules.
@@ -53,7 +57,7 @@ A module that adds a layer to trace and no behaviour: it holds only re-exporting
 _Avoid_: Shim, wrapper, facade.
 
 **Diagnostic**:
-A single actionable lint finding containing a stable Rule ID (`RL001`–`RL008`), repository-relative POSIX `path`, 1-based `line`, human explanation of what is wrong, the exact fix and target file, and a **finding level**.
+A single actionable lint finding containing a stable Rule ID (`RL001`–`RL009`), repository-relative POSIX `path`, 1-based `line`, human explanation of what is wrong, the exact fix and target file, and a **finding level**.
 _Avoid_: Warning, lint error object.
 
 **Finding level**:

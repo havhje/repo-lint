@@ -58,6 +58,59 @@ def test_rl002_allow_root_files_and_exclusions(tmp_path: Path) -> None:
     assert [(d.path, d.line) for d in diags] == [("stray.PY", 1)]
 
 
+def test_rl002_only_allowed_root_files_refuses_every_other_file(tmp_path: Path) -> None:
+    _write_toml(
+        tmp_path,
+        """
+        [layout]
+        only_allowed_root_files = true
+        allow_root_files = ["package.json", "LICENSE*", "manage.py"]
+
+        [lint]
+        exclude = ["notes.txt"]
+        """,
+    )
+    accepted = ["README.md", "AGENTS.md", "CLAUDE.md", "package.json", "LICENSE-MIT", "manage.py"]
+    for name in [*accepted, ".gitignore", "notes.txt", "plan-final.pdf", "stray.py"]:
+        (tmp_path / name).write_text("", encoding="utf-8")
+
+    diags = run_rules(tmp_path, selected_rules=["RL002"])
+
+    assert [d.path for d in diags] == ["plan-final.pdf", "stray.py"]
+    assert all(d.level == "error" for d in diags)
+    assert "[layout].allow_root_files" in diags[0].fix
+
+
+def test_map_shows_the_closed_root_file_list(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write_toml(
+        tmp_path,
+        '[layout]\nonly_allowed_root_files = true\n'
+        'allow_root_files = ["package.json", "LICENSE"]\n',
+    )
+
+    assert main(["--root", str(tmp_path), "--map"]) == 0
+    assert "repository root (RL002): LICENSE, package.json" in capsys.readouterr().out
+
+
+def test_rl002_other_root_files_pass_without_only_allowed_root_files(tmp_path: Path) -> None:
+    _write_toml(tmp_path, '[layout]\nallow_root_files = ["*.py"]\n')
+    for name in ("plan-final.pdf", "manage.py"):
+        (tmp_path / name).write_text("", encoding="utf-8")
+
+    assert run_rules(tmp_path, selected_rules=["RL002"]) == []
+
+
+def test_rl002_only_allowed_root_files_must_be_a_boolean(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write_toml(tmp_path, '[layout]\nonly_allowed_root_files = "yes"\n')
+
+    assert main(["--root", str(tmp_path), "--all"]) == 2
+    assert "[layout].only_allowed_root_files" in capsys.readouterr().err
+
+
 def test_rl002_literal_package_roots_and_missing_components(tmp_path: Path) -> None:
     _write_toml(
         tmp_path,

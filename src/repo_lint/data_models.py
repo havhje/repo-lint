@@ -86,6 +86,7 @@ class DirSpec:
     code_case: str | None = None
     naming: bool | None = None
     children_need_purpose: bool | None = None
+    open: bool = False
 
 
 @dataclass(frozen=True)
@@ -127,6 +128,7 @@ class StructureSpec:
     code_extensions: tuple[str, ...] = (".py", ".lua", ".ts", ".js", ".typ", ".sh")
     dirs: dict[str, DirSpec] = field(default_factory=dict)
     allow_root_files: frozenset[str] = frozenset()
+    only_allowed_root_files: bool = False
     package_roots: tuple[str, ...] = ()
     package_root_banned_files: tuple[str, ...] = ()
     exclude: tuple[str, ...] = ()
@@ -157,12 +159,16 @@ class StructureSpec:
 
 @dataclass(frozen=True)
 class DiffScope:
-    """Files and 1-based line numbers changed relative to merge-base(git_ref, HEAD)."""
+    """Files and 1-based line numbers changed relative to merge-base(git_ref, HEAD).
+
+    `base_structure_toml` is the text of `structure.toml` there, or None when it had none.
+    """
 
     changed_lines: dict[str, set[int]]
     untracked_files: frozenset[str]
     deleted_files: frozenset[str]
     added_files: frozenset[str] = frozenset()
+    base_structure_toml: str | None = None
 
     @property
     def active_files(self) -> set[str]:
