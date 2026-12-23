@@ -15,6 +15,8 @@ from repo_lint.repo_config import load_structure_spec
 
 DEFAULT_MAX_BACKLOG_CHARS = 4000
 MAX_MESSAGE_CHARS = 200
+OPEN_FOLDER_RULE = "RL009"
+MAX_NAMED_OPEN_FOLDERS = 5
 
 
 def _finding_line(diag: Diagnostic) -> str:
@@ -23,6 +25,18 @@ def _finding_line(diag: Diagnostic) -> str:
         message = message[: MAX_MESSAGE_CHARS - 3].rstrip() + "..."
     level = " (advice)" if diag.level == LEVEL_ADVICE else ""
     return f"  {diag.rule}  {diag.path}:{diag.line}{level}  {message}"
+
+
+def _open_folders_line(findings: list[Diagnostic], all_command: str) -> str:
+    """Return one line for all open folders: they describe the contract, not one file each."""
+    names = [diag.message.split("'")[1] for diag in findings[:MAX_NAMED_OPEN_FOLDERS]]
+    more = ", ..." if len(findings) > len(names) else ""
+    noun = "folder accepts" if len(findings) == 1 else "folders accept"
+    return (
+        f"  {OPEN_FOLDER_RULE}  structure.toml (advice)  {len(findings)} {noun} any file, so a "
+        f"misplaced file there is not reported: {', '.join(names)}{more} "
+        f"(`{all_command} --rules {OPEN_FOLDER_RULE}` lists them)"
+    )
 
 
 def _count_text(findings: list[Diagnostic]) -> str:
@@ -43,8 +57,8 @@ def build_backlog_report(
     """Return the findings `repo-lint --all` reports for `root`, one per line, or None.
 
     None means there are no findings. When the rules cannot be run, one line says so in
-    place of the list. Errors come first,
-    then advice. The list is cut to whole lines within `max_chars`, and a closing line then
+    place of the list. Errors come first, then advice, with all open folders (`RL009`) on
+    one line. The list is cut to whole lines within `max_chars`, and a closing line then
     says how many findings were left out. `root_option` is the ` --root ...` text the
     `repo-lint` commands named in the report need when run from the session's directory.
     """
@@ -68,8 +82,14 @@ def build_backlog_report(
         "were here before this session and do not stop your work: the stop hook hands back "
         f"only new findings in the lines you change. `{all_command}` shows the fix for each."
     )
-    ordered = sorted(findings, key=lambda diag: diag.level == LEVEL_ADVICE)
-    lines = [_finding_line(diag) for diag in ordered]
+    open_folders = [
+        diag for diag in findings if diag.rule == OPEN_FOLDER_RULE and diag.level == LEVEL_ADVICE
+    ]
+    listed = [diag for diag in findings if diag not in open_folders]
+    listed.sort(key=lambda diag: diag.level == LEVEL_ADVICE)
+    lines = [_finding_line(diag) for diag in listed]
+    if open_folders:
+        lines.append(_open_folders_line(open_folders, all_command))
 
     kept: list[str] = []
     used = len(header) + 1

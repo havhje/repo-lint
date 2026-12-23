@@ -17,8 +17,12 @@ allowed = ["src"]
 [roots.purpose]
 src = "Package source."
 
+[dirs."src"]
+open = true
+
 [dirs."src/pkg"]
 purpose = "Core package."
+open = true
 """
 
 CORE = "src/pkg/order_core.py"
@@ -517,7 +521,7 @@ def test_rl008_lowered_to_advice_is_hidden_by_show_advice_false(
     code, out, _ = _lint(repo, capsys)
 
     assert code == 0
-    assert "0 findings across 8 rules" in out
+    assert "0 findings across 9 rules" in out
 
 
 def test_diff_reports_new_and_changed_pass_throughs_but_not_untouched_ones(

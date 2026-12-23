@@ -154,10 +154,11 @@ def _init_offer(cwd: Path) -> str | None:
         f"repo-lint is not set up in this repository: there is no `structure.toml` in "
         f"{git_root}, so nothing here is checked. If you are creating a new Python project "
         f"here, run `repo-lint init{root_option}`: it creates the starter files that are "
-        "missing and overwrites nothing. In a repository that already has code, offer it "
-        f"to the user first (`repo-lint init --dry-run{root_option}` lists what it would "
-        "create), and adapt `structure.toml` to the folders that exist. Leave it when this "
-        "is not a Python project or the user does not want repo-lint."
+        f"missing and overwrites nothing (`repo-lint init --dry-run{root_option}` lists "
+        "them). The folder rules work in any kind of repository: where there are files "
+        "already, or no Python, offer the setup to the user first, and write "
+        "`structure.toml` by hand with each folder's purpose and which files it accepts. "
+        "Leave it when the user does not want repo-lint or the work is a throwaway."
     )
 
 

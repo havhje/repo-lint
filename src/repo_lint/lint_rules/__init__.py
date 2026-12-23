@@ -6,7 +6,11 @@ from pathlib import Path
 from repo_lint.data_models import Diagnostic, StructureSpec
 from repo_lint.lint_rules.agent_docs_rule import check_rl003
 from repo_lint.lint_rules.comment_noise_rule import check_rl004
-from repo_lint.lint_rules.directory_purpose_rule import FLATNESS_EXEMPT_SEGMENTS, check_rl001
+from repo_lint.lint_rules.directory_purpose_rule import (
+    FLATNESS_EXEMPT_SEGMENTS,
+    check_rl001,
+    check_rl009,
+)
 from repo_lint.lint_rules.import_layers_rule import build_unit_import_graph, check_rl005
 from repo_lint.lint_rules.pass_through_module_rule import check_rl008
 from repo_lint.lint_rules.path_naming_rule import check_rl007
@@ -24,6 +28,7 @@ ALL_RULES: tuple[str, ...] = (
     "RL006",
     "RL007",
     "RL008",
+    "RL009",
 )
 
 RULE_TITLES: dict[str, str] = {
@@ -35,9 +40,10 @@ RULE_TITLES: dict[str, str] = {
     "RL006": "No runtime sys.path mutation",
     "RL007": "Deterministic naming guardrails",
     "RL008": "Pass-through modules",
+    "RL009": "Open folders",
 }
 
-LINE_SCOPED_RULES: frozenset[str] = frozenset({"RL004", "RL005", "RL006"})
+LINE_SCOPED_RULES: frozenset[str] = frozenset({"RL004", "RL005", "RL006", "RL009"})
 
 
 RULE_CHECKS: dict[str, RuleCheck] = {
@@ -49,6 +55,7 @@ RULE_CHECKS: dict[str, RuleCheck] = {
     "RL006": check_rl006,
     "RL007": check_rl007,
     "RL008": check_rl008,
+    "RL009": check_rl009,
 }
 
 __all__ = [

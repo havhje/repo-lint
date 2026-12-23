@@ -335,6 +335,24 @@ def _parse_dirs(dirs_table: dict[str, Any]) -> dict[str, DirSpec]:
             else None
         )
 
+        is_open = _expect_bool(raw_entry["open"], f"{ctx}.open") if "open" in raw_entry else False
+        if is_open:
+            closing = [
+                key
+                for key, closes in (
+                    ("file_pattern", file_pattern is not None),
+                    ("role", role == "router"),
+                    ("allow_files", "allow_files" in raw_entry and not allow_files),
+                )
+                if closes
+            ]
+            if closing:
+                raise ConfigError(
+                    f"{ctx} in structure.toml sets open = true together with "
+                    f"{', '.join(closing)}: open says the folder accepts any file, and "
+                    f"{', '.join(closing)} says it does not. Remove one of them."
+                )
+
         dirs[norm_path] = DirSpec(
             path=norm_path,
             purpose=purpose,
@@ -348,6 +366,7 @@ def _parse_dirs(dirs_table: dict[str, Any]) -> dict[str, DirSpec]:
             code_case=code_case,
             naming=naming,
             children_need_purpose=children_need_purpose,
+            open=is_open,
         )
     return dirs
 
@@ -579,6 +598,13 @@ def load_structure_spec(root: Path) -> StructureSpec | None:
         if "allow_root_files" in layout_table
         else frozenset()
     )
+    only_allowed_root_files = (
+        _expect_bool(
+            layout_table["only_allowed_root_files"], "[layout].only_allowed_root_files"
+        )
+        if "only_allowed_root_files" in layout_table
+        else False
+    )
     package_roots = (
         tuple(
             normalize_rel_path(item)
@@ -720,6 +746,7 @@ def load_structure_spec(root: Path) -> StructureSpec | None:
         code_extensions=code_extensions,
         dirs=dirs,
         allow_root_files=allow_root_files,
+        only_allowed_root_files=only_allowed_root_files,
         package_roots=package_roots,
         package_root_banned_files=package_root_banned_files,
         exclude=exclude,

@@ -19,8 +19,12 @@ allowed = ["src"]
 [roots.purpose]
 src = "Package source."
 
+[dirs."src"]
+open = true
+
 [dirs."src/pkg"]
 purpose = "Core package."
+open = true
 """
 
 JUNK_NAME_FILE = "src/pkg/utils.py"
@@ -179,7 +183,7 @@ def test_show_advice_false_turns_advice_output_off(
 
     code, out, _ = _lint(repo, capsys)
     assert code == 0
-    assert out.strip().startswith("repo-lint (all): 0 findings across 8 rules")
+    assert out.strip().startswith("repo-lint (all): 0 findings across 9 rules")
 
     code, out, _ = _lint(repo, capsys, "--json")
     assert code == 0
@@ -221,7 +225,7 @@ def test_diff_mode_reports_new_advice_without_failing(
 
     code, out, _ = _lint(repo, capsys, "--diff", "HEAD")
     assert code == 0
-    rule_list = "(RL001, RL002, RL003, RL004, RL005, RL006, RL007, RL008)"
+    rule_list = "(RL001, RL002, RL003, RL004, RL005, RL006, RL007, RL008, RL009)"
     assert "RL007" not in out.replace(rule_list, "")
 
     _write(repo, "src/pkg/helpers.py", "y = 2\n")
@@ -295,7 +299,7 @@ def test_unknown_rule_id_in_levels_is_ignored_with_a_warning_on_stderr(
     assert err.splitlines() == [
         "Warning: [lint.levels] in structure.toml names unknown rule ID(s) RL998, RL999; "
         "these entries are ignored. Valid rules: "
-        "RL001, RL002, RL003, RL004, RL005, RL006, RL007, RL008."
+        "RL001, RL002, RL003, RL004, RL005, RL006, RL007, RL008, RL009."
     ]
 
     code, out, err = _lint(repo, capsys)

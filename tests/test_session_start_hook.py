@@ -20,14 +20,20 @@ allowed = ["src"]
 [roots.purpose]
 src = "Package source."
 
+[dirs."src"]
+file_pattern = ".*"
+
 [dirs."src/app"]
 purpose = "Application package."
+file_pattern = ".*"
 
 [dirs."src/app/entry_points"]
 purpose = "Ways in."
+file_pattern = ".*"
 
 [dirs."src/app/core_logic"]
 purpose = "The work."
+file_pattern = ".*"
 """
 
 GOVERNED_FILES = {
@@ -391,7 +397,8 @@ def test_nearest_structure_toml_below_the_git_root_is_used(tmp_path: Path) -> No
 
 def _big_repo(tmp_path: Path) -> Path:
     dirs = "".join(
-        f'\n[dirs."src/app/feature_area_{n:02d}"]\npurpose = "Feature area number {n}."\n'
+        f'\n[dirs."src/app/feature_area_{n:02d}"]\n'
+        f'purpose = "Feature area number {n}."\nfile_pattern = ".*"\n'
         for n in range(40)
     )
     return _make_repo(tmp_path, {**GOVERNED_FILES, "structure.toml": STRUCTURE_TOML + dirs})
@@ -431,7 +438,8 @@ def test_max_chars_accepts_the_equals_form(tmp_path: Path) -> None:
 
 def test_default_cap_keeps_a_large_map_small(tmp_path: Path) -> None:
     dirs = "".join(
-        f'\n[dirs."src/app/feature_area_{n:03d}"]\npurpose = "Feature area number {n}."\n'
+        f'\n[dirs."src/app/feature_area_{n:03d}"]\n'
+        f'purpose = "Feature area number {n}."\nfile_pattern = ".*"\n'
         for n in range(300)
     )
     repo = _make_repo(tmp_path, {**GOVERNED_FILES, "structure.toml": STRUCTURE_TOML + dirs})
@@ -585,6 +593,16 @@ def test_offer_init_names_the_setup_command_in_a_git_repo_without_repo_lint(
     assert "`repo-lint init --dry-run`" in text
 
 
+def test_offer_init_also_covers_repositories_that_are_not_python(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path, {"index.html": "<p>hi</p>\n"})
+
+    _, output, _ = _run(["check", str(repo), START, OFFER], raw_stdin="")
+
+    assert "any kind of repository" in output
+    assert "write `structure.toml` by hand" in output
+    assert "not a Python project" not in output
+
+
 def test_offer_init_names_the_root_when_started_in_a_subdirectory(tmp_path: Path) -> None:
     repo = _make_repo(tmp_path, {"docs/guide/notes.md": "notes\n"})
 
@@ -693,6 +711,20 @@ def test_a_repo_without_findings_gets_the_map_only(tmp_path: Path) -> None:
     _, output, _ = _run(["check", str(repo), START], raw_stdin="")
 
     assert "Findings already" not in output
+
+
+def test_open_folders_share_one_line_in_the_backlog(tmp_path: Path) -> None:
+    dirs = "".join(f'\n[dirs."docs/topic_{n:02}"]\npurpose = "Topic."\n' for n in range(12))
+    repo = _make_repo(tmp_path, {**GOVERNED_FILES, "structure.toml": STRUCTURE_TOML + dirs})
+
+    _, output, _ = _run(["check", str(repo), START], raw_stdin="")
+
+    backlog = output[output.index("Findings already in this repository") :].splitlines()
+    assert "0 error(s), 12 advice" in backlog[0]
+    assert len(backlog) == 3
+    assert backlog[2].startswith("  RL009  structure.toml (advice)  12 folders accept any file")
+    assert "docs/topic_00" in backlog[2] and "docs/topic_11" not in backlog[2]
+    assert "`repo-lint --all --rules RL009`" in backlog[2]
 
 
 def test_no_backlog_flag_leaves_the_findings_out(tmp_path: Path) -> None:

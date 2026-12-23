@@ -9,7 +9,7 @@ Fast-growing Python repositories tend to drift toward flat directories, vague **
 `repo-lint` turns repository conventions into deterministic checks:
 
 - **Structure specification (`structure.toml`)**: Declares every **allowed root**, folder purpose, **router directory** boundary, **anti-flatness cap**, naming convention, and optional **layer boundary**.
-- **Actionable diagnostics (`RL001`–`RL008`)**: Every **diagnostic** reports a stable rule ID, repository-relative `path:line`, clear explanation, and exact remediation target.
+- **Actionable diagnostics (`RL001`–`RL009`)**: Every **diagnostic** reports a stable rule ID, repository-relative `path:line`, clear explanation, and exact remediation target.
 - **Diff ratchet (`--diff`)**: Evaluates changes against `git merge-base <git-ref> HEAD` (with `--no-renames`) so legacy repositories can enforce rules on newly added or modified files and lines from day one, alongside optional Ruff and `ty` diff checks.
 - **Starter template (`repo-lint init`)**: Idempotently scaffolds a compliant baseline repository (`pyproject.toml`, `structure.toml`, `GLOSSARY.md`, `AGENTS.md`, `CLAUDE.md` symlink, `src/<pkg>/`, `tests/`, `.github/workflows/ci.yml`) without overwriting existing files.
 - **Cross-harness stop hook (`repo-lint-hook`)**: Runs the diff ratchet with Ruff and `ty` diff checks on uncommitted changes when a coding agent ends its turn in Claude Code, Codex, Antigravity, or Pi. Silent outside repositories with a `structure.toml`. Inside one, a check that could not run is reported as a warning and never holds the agent back.
@@ -127,18 +127,19 @@ Unit imports (uses / used by; numbers count import statements):
 
 The JSON map is a subset of the text map: it does not yet carry defaults, facets, or per-directory `max_files` / `min_files` / allowed subdirectories. `graph.edges` holds one entry per pair of units, sorted by `from` then `to`. `public_names` is the number of names in the unit's `__all__`, or `null` when the unit has no readable `__all__`. An `import_chain` entry gets an `inside` list (`[{"member": "rule_runner", "rank": 1}]`, top to bottom) only when the unit declares an inner order; a unit with an inner order but no place in `[layers.order]` is listed last with `"rank": null`. `import_chain` is empty without `[layers.order]` and `[layers.inside]`, and `graph.units` and `graph.edges` are empty when no Python package is found.
 
-## Rule catalog (`RL001`–`RL008`)
+## Rule catalog (`RL001`–`RL009`)
 
 | Rule | Title | What it checks |
 |---|---|---|
 | `RL001` | Structure specification, router boundaries, and anti-flatness cap | Flags unauthorized top-level directories outside `[roots].allowed`, loose files or unauthorized subdirectories inside **router directories**, missing 1-line `purpose` on governed directories (which folders are governed follows the root's depth, the router rule, and `children_need_purpose` on a folder, see [Which folders need a purpose](#which-folders-need-a-purpose-rl001)), implementation directories exceeding the **anti-flatness cap** (`max_files_per_code_dir`, default `10`; the fix offers merging pass-through modules, splitting into a named sub-package, or setting `max_files`), and, when `min_files_per_code_dir` is above its default of `1`, code directories with fewer code files than that minimum and no sub-directory with code (**router directories**, directories that only hold sub-directories, and directories without code files are exempt; the fix offers merging the folder into its parent, moving related modules into it, or setting `min_files`). Under `--diff` the minimum is reported when the change adds or removes code files in or under the folder: an untouched old one-file folder stays quiet, and a touched folder that is still below the minimum is reported. A root that holds a single script needs `min_files = 1`. A minimum above the maximum for the same directory is a configuration error. Silent no-op when `structure.toml` is absent. |
-| `RL002` | Root and package layout hygiene | Flags loose `.py` or `.db` files at repository root (unless listed in `[layout].allow_root_files`) and verifies declared `[layout].package_roots` contain `pyproject.toml`, `src/`, `tests/`, and no loose `.py` files directly inside the package root. `[layout].package_root_banned_files` adds file name patterns for other loose files that may not sit there (`TODO*`, `*.lua`); the fix is to move the file under `src/`, `tests/` or `docs/`, or delete it. |
+| `RL002` | Root and package layout hygiene | Flags loose `.py` or `.db` files at repository root (unless listed in `[layout].allow_root_files`), or every file not listed there with `[layout].only_allowed_root_files = true` (see [Files at the repository root](#files-at-the-repository-root-rl002)), and verifies declared `[layout].package_roots` contain `pyproject.toml`, `src/`, `tests/`, and no loose `.py` files directly inside the package root. `[layout].package_root_banned_files` adds file name patterns for other loose files that may not sit there (`TODO*`, `*.lua`); the fix is to move the file under `src/`, `tests/` or `docs/`, or delete it. |
 | `RL003` | `AGENTS.md` and `CLAUDE.md` parity and file references | Ensures every `CLAUDE.md` has a sibling `AGENTS.md` and is either a valid symlink to `AGENTS.md` or a regular file containing `@AGENTS.md`. Also reports, at level `advice`, references in every `AGENTS.md` (and in a regular-file `CLAUDE.md`) that point to a missing file: relative Markdown links (`[text](path)`, `![alt](path)`, `[id]: path`) and backticked relative file paths, which need a folder part and a file extension (`docs/agents/domain.md`). A target counts as present when it exists beside the document or at the repository root. Not checked: URLs, `#anchors` (a `path#anchor` link checks only the path), absolute and `~` paths, globs (`*`, `?`, `[]`), placeholders (`<name>`, `{name}`, `$VAR`), code spans with spaces (commands such as `uv run pytest tests/x.py`), fenced code blocks, folder-only code spans (`docs/adr/`), bare file names (`conftest.py`), and `path:line` pointers. The finding names the document line, the missing path, and the fix: update the reference to the file's current path or remove it. Under `--diff` it is reported when the document changed or when the change deleted the target. |
 | `RL004` | Python comment hygiene | Tokenizes Python comments (`tokenize.COMMENT`, ignoring strings/docstrings) and flags decorative `# ----`/`# ====`/`# ####` banners, bare `# noqa` without explicit rule codes, bare `# type: ignore` / `# ty: ignore` without an error code (the fix names `# type: ignore[code]` / `# ty: ignore[code]`), and untracked `# HACK`/`# FIXME`/`# TEMPORARY` comments lacking `#<num>` or a URL. It also flags a PEP 723 `# /// script` block in a Python file under a source root (`[lint].source_paths`, by default `src` and `packages/*/src`, plus `<package root>/src` for each `[layout].package_roots` entry): a package takes its dependencies from `pyproject.toml`, so the fix is to remove the block and declare them in the nearest `pyproject.toml`; standalone scripts outside the source roots are left alone. Finally it reports **commented-out code** at level `advice`: a full-line comment, or a run of consecutive full-line comments, whose text parses as Python statements (imports, assignments, calls, `return`/`raise`/`del`/`assert`, and compound statements such as `def`, `if`, `for`). Prose that happens to parse is not reported: single words and names, a few plain words (`return early`), `Note: text` annotations, `Word (text)`, `TODO(name)`, and bullets. Shebangs, encoding lines, tool pragmas (`# type:`, `# ty:`, `# noqa`, `# fmt:`, `# pylint:`, `# isort:`, `# pragma:` and similar) and PEP 723 `# /// <type>` blocks are never read as code. One finding covers a whole block; under `--diff` it is reported when any of its lines changed. |
 | `RL005` | One-way imports between units | Checks AST `import` / `from ... import` statements (including relative imports) between workspace packages (`packages/*/src`) or single-package units (`src/<pkg>/<unit>`, a subpackage or a top-level module). Always reports import loops between units, even without `[layers]` (disable with `[layers].detect_cycles = false`): a simple circle is one finding in arrow form (`alpha -> beta -> alpha`), and units whose loops share a unit or an import are one group finding that lists the members and up to six imports between them, then `and N more`. With `[layers.order]`, rejects upward or cross-layer imports; with `[layers].require_all_units = true`, every unit must be listed in the order. With `[layers].public_only = true`, an import from one unit into another must go through the unit itself (`import pkg.unit`, `from pkg import unit`, `from pkg.unit import name`); reaching an inner module is a finding, see [Public interface of a unit](#public-interface-of-a-unit). Inside a unit, two more checks apply, see [Imports inside a unit](#imports-inside-a-unit): import loops between the modules and sub-packages of one folder are reported (off with `[layers].detect_cycles = false`), and with `[layers.inside."<unit>".order]` a unit's direct children may import only lower-numbered siblings. `repo-lint --map` prints the order top to bottom, with each inner order under its unit. |
 | `RL006` | No runtime `sys.path` mutation | Parses AST across source roots and forbids mutating calls (`append`, `insert`, `extend`, `remove`, `pop`, `clear`, `reverse`, `sort`) or assignments/deletions targeting `sys.path` (including `import sys as ...` and `from sys import path as ...`). |
 | `RL007` | Deterministic naming guardrails | Bans **junk-drawer names** (`utils`, `helpers`, `common`, `misc`, `shared`, `stuff`, `temp`, `tmp`, `old`, `new`, `v2`, `v3`, `final`, `backup`, `copy`) and names that match a banned pattern (by default version names of any number, `v4`, `v10`; `[naming].banned_patterns`) in code names across the **naming scope** (every top-level folder by default, `[naming].paths`), enforces `[naming].code_case` (`snake_case` by default), optional `[naming].docs_case` under `docs/` and `skills/`, optional minimum word counts for code file and directory names (`min_words_file`, `min_words_dir`; words are split on `_` and `-`), and per-directory `file_pattern` / `subdir_pattern` regexes. A folder can follow another case or be marked as not code with a **naming exception** on `[dirs."<path>"]`. See [Naming scope and exceptions](#naming-scope-and-exceptions-rl007). |
 | `RL008` | Pass-through modules | Reports a Python module under the source roots (`[lint].source_paths`) that adds a layer to trace and no behaviour: either its body holds only re-exporting imports (`from x import name`, or `import x` handed on through `__all__` or `name = x.name`) and `__all__`, or every function in it is a single statement that returns or calls one imported function with the same arguments, unchanged. The finding names the module, the module(s) it forwards to, and the fix: import from the target directly and delete the module, or give it real behaviour. See [Pass-through modules](#pass-through-modules-rl008) for what is not reported and the allow list. |
+| `RL009` | Open folders | Points out, at level `advice`, each folder declared in `structure.toml` that has no setting saying which files it accepts, so misplaced files there go unnoticed. See [Open folders](#open-folders-rl009). |
 
 ### Finding levels
 
@@ -149,7 +150,7 @@ Every finding has a level:
 | `error` (default) | In the main findings group | `"level": "error"` | `1` |
 | `advice` | In its own `Advice (does not fail the run)` group after the errors | `"level": "advice"` | Not affected |
 
-A rule (or one sub-check inside a rule) declares its default level. A check is an `error` when it is certain or has a way to mark an exception, and `advice` when it guesses and has none. Every check defaults to `error`, with two exceptions that default to `advice`: the `RL004` sub-check for commented-out code (a prose comment can parse as code) and the `RL003` sub-check for references to missing files (a path may belong to another repository). `[lint.levels] RL004 = "error"` (or `RL003`) raises the sub-check together with every other finding of that rule; there is no separate key for a sub-check. Ruff and `ty` diff findings are always errors.
+A rule (or one sub-check inside a rule) declares its default level. A check is an `error` when it is certain or has a way to mark an exception, and `advice` when it guesses and has none. Every check defaults to `error`, with three exceptions that default to `advice`: `RL009` (an open folder may be meant to be open), the `RL004` sub-check for commented-out code (a prose comment can parse as code) and the `RL003` sub-check for references to missing files (a path may belong to another repository). `[lint.levels] RL004 = "error"` (or `RL003`) raises the sub-check together with every other finding of that rule; there is no separate key for a sub-check. Ruff and `ty` diff findings are always errors.
 
 Advice is written for the coding agent: the [stop hook](#agent-stop-hook-repo-lint-hook) hands each advice finding back once, and the agent applies it where it is right.
 
@@ -179,7 +180,7 @@ In `--json`, `total` and `counts` include advice. Use the exit code to decide wh
 
 ## `structure.toml` reference
 
-All tables in `structure.toml` are optional. When `structure.toml` is absent, `RL001` is a no-op and `RL005` only reports import loops, while `RL002`, `RL003`, `RL004`, `RL006`, `RL007`, and `RL008` run with safe defaults. Invalid TOML, wrong types, limits `< 1`, invalid naming cases, invalid `[lint.levels]` values, a path in `[layout].package_root_banned_files`, `[lint].ruff_select` together with `[lint].ruff_extend_select`, or invalid regexes exit `2`.
+All tables in `structure.toml` are optional. When `structure.toml` is absent, `RL001` is a no-op and `RL005` only reports import loops, `RL009` is a no-op too, while `RL002`, `RL003`, `RL004`, `RL006`, `RL007`, and `RL008` run with safe defaults. Invalid TOML, wrong types, limits `< 1`, invalid naming cases, invalid `[lint.levels]` values, a path in `[layout].package_root_banned_files`, `[lint].ruff_select` together with `[lint].ruff_extend_select`, or invalid regexes exit `2`.
 
 Built-in exclusions always skip dot-files/dot-directories (`.git`, `.github`, `.venv`, `.scratch`, etc.), common build/cache directories (`__pycache__`, `.pytest_cache`, `.ruff_cache`, `.mypy_cache`, `node_modules`, `dist`, `build`), and Git-ignored paths inside Git repositories (disable via `[lint].respect_gitignore = false`). To lint chosen dot-directories, list them in `[lint].include_dot_dirs` (see [Linting dot-folders](#linting-dot-folders)).
 
@@ -227,6 +228,10 @@ subdir_pattern = "^[a-z][a-z0-9_]*$"
 purpose = "One sub-package per engine."
 children_need_purpose = true   # RL001: every direct subfolder needs a purpose (false: none below)
 
+[dirs."archive"]
+purpose = "Finished projects, kept as they were."
+open = true                    # RL009: accepts any file on purpose
+
 [dirs."scripts"]
 purpose = "Scripts run by path, never imported."
 code_case = "kebab-case"       # RL007: case for the names inside this folder (its subtree)
@@ -237,7 +242,8 @@ naming = false                 # RL007: no naming checks for the names inside th
 
 # Root and multi-package layout hygiene (RL002); <package root>/src is also a source root for RL004
 [layout]
-allow_root_files = ["manage.py"]
+allow_root_files = ["manage.py"]          # names or globs
+only_allowed_root_files = false           # true refuses every root file not listed above
 package_roots = ["packages/*"]
 # Optional: other loose files banned directly in a package root, besides .py files.
 # File name globs, case-sensitive; files deeper in the package are not affected.
@@ -353,6 +359,41 @@ children_need_purpose = false   # the topic folders under docs/ need none
 - `repo-lint --map` (also `--short`) shows the switch on the folder's line, `[children_need_purpose=true]`; `--map --json` adds `"children_need_purpose"` to that folder's entry.
 - A value that is not a boolean exits `2`.
 
+### Open folders (`RL009`)
+
+A `purpose` is only text: a folder with a purpose and nothing else accepts any file, and a run with 0 findings then says little about whether files sit where they should. `RL009` points out each such folder, at level `advice`, on the line of `structure.toml` that declares it. A folder is not open when one of these holds:
+
+| Setting | What it says |
+|---|---|
+| `file_pattern` | Which file names belong in the folder |
+| `role = "router"` or `allow_files = false` | The folder holds only subfolders |
+| `require_all_units = true` in `[layers]`, or in `[layers.inside."<unit>"]` | Every module in the package folder `src/<package>`, or in that unit's folder, needs a place in the import order. Needs `[layers].package` |
+| `naming = false` on the folder or one above it | Names there are not judged, so no pattern can apply |
+| `open = true` | The folder is open on purpose, such as an archive |
+
+```toml
+[dirs."archive"]
+purpose = "Finished projects, kept as they were."
+open = true
+```
+
+- `open` covers one folder, not its subfolders, like the patterns. `--map` shows it as `[open]`. Together with `file_pattern`, `role = "router"` or `allow_files = false` it exits `2`.
+- The rule reads the contract, not the files: a declared folder that does not exist yet counts, and a folder that is not declared in `structure.toml` is not seen.
+- `--diff` and the stop hook report a folder only when the line that declares it is new or changed, so an old contract with many open folders stays quiet. The session-start hook puts all of them on one line.
+- To require that every folder is closed or marked open, set `RL009 = "error"` in `[lint.levels]`.
+
+### Files at the repository root (`RL002`)
+
+By default only loose `.py` and `.db` files are refused at the repository root, and `[layout].allow_root_files` lists the exceptions. With `only_allowed_root_files = true` that list becomes complete: every other file at the root is an error.
+
+```toml
+[layout]
+only_allowed_root_files = true
+allow_root_files = ["LICENSE*", "pyproject.toml", "uv.lock"]
+```
+
+`README.md`, `AGENTS.md`, `CLAUDE.md` and `structure.toml` never need a listing. Dotfiles, git-ignored files and files in `[lint].exclude` are not judged. Entries are file names or globs, case-sensitive.
+
 ### Ruff rules for the diff check (`--check-ruff-diff`)
 
 By default `--check-ruff-diff` runs Ruff with the project's own configuration: the `select` and `ignore` lists in `pyproject.toml` (or `ruff.toml`). Two settings in `[lint]` change which rules run; set one of them, not both.
@@ -402,6 +443,10 @@ What `RL007` judges inside the naming scope:
 | `naming` | boolean | `false` marks the folder as not code (a template tree copied out to users, fixtures): no `RL007` finding for any name inside it, including `docs_case` and `file_pattern` / `subdir_pattern`, and its files do not count as code for the folders above it. Every other rule still sees the folder. |
 
 ```toml
+[dirs."archive"]
+purpose = "Finished projects, kept as they were."
+open = true                    # RL009: accepts any file on purpose
+
 [dirs."scripts"]
 purpose = "Scripts run by path, never imported."
 code_case = "kebab-case"   # my-script.py is fine here; utils.py is still a junk-drawer name
@@ -573,7 +618,7 @@ repo-lint init
 |---|---|
 | No `structure.toml` between the working directory and the git root | Silent, exit `0` |
 | No uncommitted changes, or none with new findings | Silent, exit `0` |
-| New `RL001`–`RL008`, Ruff, or `ty` findings on changed files/lines | Findings returned to the agent |
+| New `RL001`–`RL009`, Ruff, or `ty` findings on changed files/lines | Findings returned to the agent |
 | New findings are advice only | Advice returned to the agent, marked as optional. Silent, exit `0`, when all of it was handed back before, or with `--no-advice` |
 | Agent is already continuing because of a stop hook, or the turn was cancelled or errored | Silent, exit `0` (no loops) |
 | `structure.toml` cannot be used, and the uncommitted changes touch it | Handed back to the agent like a finding, with the error |
@@ -695,17 +740,17 @@ Warnings go to the person through `systemMessage` in Claude Code and Codex, into
 
 ### Offering setup (`--offer-init`)
 
-Without a `structure.toml` nothing is checked, and nothing says so. With `--offer-init` the session-start hook speaks in every git repository that has none: one short text tells the agent that repo-lint is not set up, to run `repo-lint init` when it is creating a new Python project, and to offer it to the user in a repository that already has code. The hook writes no files itself. Outside a git repository, and without the flag, it stays silent.
+Without a `structure.toml` nothing is checked, and nothing says so. With `--offer-init` the session-start hook speaks in every git repository that has none: one short text tells the agent that repo-lint is not set up, to run `repo-lint init` when it is creating a new Python project, and in any other repository to offer the setup to the user and write `structure.toml` by hand, since `init` adds Python starter files. The hook writes no files itself. Outside a git repository, and without the flag, it stays silent.
 
 ```json
 { "type": "command", "command": "repo-lint-hook claude --session-start --offer-init", "timeout": 30 }
 ```
 
-The text is about 600 characters and arrives at every session start in every git repository without a `structure.toml`, also ones that are not Python projects, so the flag is off by default.
+The text is about 600 characters and arrives at every session start in every git repository without a `structure.toml`, whatever the repository holds, so the flag is off by default.
 
 ### Findings already in the repository
 
-The stop hook hands back only new findings in the lines a change touches, so an agent would never learn about the findings that were there before its session. The session-start hook therefore adds them after the map: every finding `repo-lint --all` reports, one per line with rule, `path:line` and what is wrong, errors first, then advice marked `(advice)`. A leading line gives the totals, says that these findings do not stop the agent's work, and names `repo-lint --all` for the fixes. Ruff and `ty` are not run here.
+The stop hook hands back only new findings in the lines a change touches, so an agent would never learn about the findings that were there before its session. The session-start hook therefore adds them after the map: every finding `repo-lint --all` reports, one per line with rule, `path:line` and what is wrong, errors first, then advice marked `(advice)`, with all open folders (`RL009`) on one line. A leading line gives the totals, says that these findings do not stop the agent's work, and names `repo-lint --all` for the fixes. Ruff and `ty` are not run here.
 
 The list has its own cap of 4000 characters, apart from `--max-chars`; when it is longer it is cut at a whole finding and a last line says how many were left out. A repository without findings gets the map only. `--no-backlog` leaves the list out. If the rules cannot be run, the map still arrives, followed by one line that says the findings could not be listed.
 

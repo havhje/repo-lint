@@ -1,9 +1,15 @@
 from __future__ import annotations
 
+import tomllib
 from pathlib import Path
 
-from repo_lint.data_models import Diagnostic, StructureSpec
-from repo_lint.repo_config import is_excluded, is_governed_structural_dir, is_skipped_dir_name
+from repo_lint.data_models import LEVEL_ADVICE, Diagnostic, StructureSpec
+from repo_lint.repo_config import (
+    is_excluded,
+    is_governed_structural_dir,
+    is_skipped_dir_name,
+    normalize_rel_path,
+)
 
 ROUTER_ALLOWED_FILES: frozenset[str] = frozenset({
     "__init__.py",
@@ -286,4 +292,103 @@ def check_rl001(root: Path, spec: StructureSpec | None) -> list[Diagnostic]:
             continue
         _walk_allowed(root_dir, allowed_root)
 
+    return diagnostics
+
+
+def _closed_by_layers(spec: StructureSpec) -> set[str]:
+    """Package folders where RL005 refuses a module without a place in the import order."""
+    layers = spec.layers
+    if layers is None or not layers.package:
+        return set()
+    package_dir = f"src/{layers.package}"
+    closed = {
+        f"{package_dir}/{unit}" for unit, inner in layers.inside.items() if inner.require_all_units
+    }
+    if layers.require_all_units:
+        closed.add(package_dir)
+    return closed
+
+
+def _naming_is_off(rel: str, spec: StructureSpec) -> bool:
+    """True when the nearest `naming` at or above `rel` is false, so no pattern can apply."""
+    parts = rel.split("/")
+    for depth in range(len(parts), 0, -1):
+        dspec = spec.dirs.get("/".join(parts[:depth]))
+        if dspec is not None and dspec.naming is not None:
+            return not dspec.naming
+    return False
+
+
+def _declaration_lines(root: Path) -> dict[str, int]:
+    """Map each folder to the 1-based line of `structure.toml` that declares it.
+
+    A `[dirs."<path>"]` header wins over a `[roots.purpose]` line for the same folder. Only
+    headers and keys that stand on a line of their own are found.
+    """
+    try:
+        text = (root / "structure.toml").read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return {}
+    header_lines: dict[str, int] = {}
+    purpose_lines: dict[str, int] = {}
+    in_root_purposes = False
+    for number, line in enumerate(text.splitlines(), start=1):
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        try:
+            parsed = tomllib.loads(stripped)
+        except tomllib.TOMLDecodeError:
+            continue
+        if stripped.startswith("["):
+            roots = parsed.get("roots")
+            in_root_purposes = isinstance(roots, dict) and "purpose" in roots
+            dirs = parsed.get("dirs")
+            if isinstance(dirs, dict):
+                for name in dirs:
+                    header_lines.setdefault(normalize_rel_path(name), number)
+        elif in_root_purposes:
+            for name in parsed:
+                purpose_lines.setdefault(normalize_rel_path(name), number)
+    return purpose_lines | header_lines
+
+
+def check_rl009(root: Path, spec: StructureSpec | None) -> list[Diagnostic]:
+    """Point out declared folders with no setting that says which files they accept.
+
+    The contract is judged, not the files on disk: a folder that does not exist yet counts.
+    """
+    if spec is None:
+        return []
+
+    closed_by_layers = _closed_by_layers(spec)
+    lines = _declaration_lines(root)
+    diagnostics: list[Diagnostic] = []
+    for rel in sorted({*spec.dirs, *spec.root_purposes}):
+        dspec = spec.dirs.get(rel)
+        if (
+            _is_router(spec, rel)
+            or (dspec is not None and (dspec.open or dspec.file_pattern is not None))
+            or rel in closed_by_layers
+            or _naming_is_off(rel, spec)
+            or is_excluded(rel, spec)
+        ):
+            continue
+        diagnostics.append(
+            Diagnostic(
+                rule="RL009",
+                path="structure.toml",
+                line=lines.get(rel, 1),
+                message=(
+                    f"Open folder '{rel}': no setting says which files it accepts, so a "
+                    "misplaced file there is never reported."
+                ),
+                fix=(
+                    f'In [dirs."{rel}"] in structure.toml, set file_pattern to the file names '
+                    'that belong there, or role = "router" when it holds only subfolders; '
+                    "set open = true when any file may go there."
+                ),
+                level=LEVEL_ADVICE,
+            )
+        )
     return diagnostics

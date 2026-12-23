@@ -86,6 +86,7 @@ class DirSpec:
     code_case: str | None = None
     naming: bool | None = None
     children_need_purpose: bool | None = None
+    open: bool = False
 
 
 @dataclass(frozen=True)
@@ -127,6 +128,7 @@ class StructureSpec:
     code_extensions: tuple[str, ...] = (".py", ".lua", ".ts", ".js", ".typ", ".sh")
     dirs: dict[str, DirSpec] = field(default_factory=dict)
     allow_root_files: frozenset[str] = frozenset()
+    only_allowed_root_files: bool = False
     package_roots: tuple[str, ...] = ()
     package_root_banned_files: tuple[str, ...] = ()
     exclude: tuple[str, ...] = ()
