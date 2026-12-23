@@ -7,7 +7,7 @@
 | Rule | Enforcer |
 |---|---|
 | Python 3.11+ standard library only at runtime (zero runtime dependencies) | `pyproject.toml` (`dependencies = []`) + `pytest` |
-| Every new directory has a 1-line `purpose` in `structure.toml` and a setting that says which files it accepts (`RL009`, advice); keep code dirs `<= 10` files | `repo-lint --all` (`RL001`) |
+| Every new directory has a 1-line `purpose` in `structure.toml` and a setting that says which files it accepts (`RL009`); keep code dirs `<= 10` files | `repo-lint --all` (`RL001`) |
 | Only the files listed in `[layout].allow_root_files` at repo root; no junk-drawer module/dir names (`utils`, `helpers`, `common`, `misc`, `v2`) | `repo-lint --all` (`RL002`, `RL007`) |
 | `CLAUDE.md` stays a symlink to `AGENTS.md`; links and backticked file paths in `AGENTS.md` point to files that exist (advice) | `repo-lint --all` (`RL003`) |
 | Package units form a one-way chain: every top-level module or subpackage in `src/repo_lint/` has a place in `[layers.order]` and imports only lower units, through the unit's top level (`from repo_lint.<unit> import name`, names listed in the unit's `__all__`); `repo_config` and `lint_run` declare an inner order with `require_all_units`, so a new module there needs a place in `[layers.inside."<unit>".order]` in `structure.toml` | `repo-lint --all` (`RL005`) |

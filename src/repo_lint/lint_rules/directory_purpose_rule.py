@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from repo_lint.data_models import LEVEL_ADVICE, Diagnostic, StructureSpec
+from repo_lint.data_models import Diagnostic, StructureSpec
 from repo_lint.repo_config import (
     is_excluded,
     is_governed_structural_dir,
@@ -346,7 +346,6 @@ def check_rl009(root: Path, spec: StructureSpec | None) -> list[Diagnostic]:
                 'that belong there, or role = "router" when it holds only subfolders; '
                 "set open = true when any file may go there."
             ),
-            level=LEVEL_ADVICE,
         )
         for rel in find_open_folders(spec)
     ]

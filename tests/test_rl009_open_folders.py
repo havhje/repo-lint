@@ -29,15 +29,15 @@ def _findings(
     return code, json.loads(capsys.readouterr().out)["diagnostics"]
 
 
-def test_a_folder_with_only_a_purpose_is_advice_on_that_folder(
+def test_a_folder_with_only_a_purpose_is_an_error_on_that_folder(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _write(tmp_path, "structure.toml", ROOTS + '[dirs."docs"]\npurpose = "Guides."\n')
 
     code, found = _findings(tmp_path, capsys)
 
-    assert code == 0
-    assert [(d["path"], d["line"], d["level"]) for d in found] == [("docs", 1, "advice")]
+    assert code == 1
+    assert [(d["path"], d["line"], d["level"]) for d in found] == [("docs", 1, "error")]
     assert "'docs'" in str(found[0]["message"])
     for setting in ("file_pattern", 'role = "router"', "open = true"):
         assert setting in str(found[0]["fix"])
@@ -127,13 +127,13 @@ def test_an_excluded_folder_is_not_reported(
     assert _findings(tmp_path, capsys) == (0, [])
 
 
-def test_the_rule_can_be_raised_to_an_error(
+def test_the_rule_can_be_lowered_to_advice(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    toml = '[dirs."docs"]\npurpose = "Guides."\n\n[lint.levels]\nRL009 = "error"\n'
+    toml = '[dirs."docs"]\npurpose = "Guides."\n\n[lint.levels]\nRL009 = "advice"\n'
     _write(tmp_path, "structure.toml", ROOTS + toml)
 
-    assert _findings(tmp_path, capsys)[0] == 1
+    assert _findings(tmp_path, capsys)[0] == 0
 
 
 OLD_SPEC = """[roots]
