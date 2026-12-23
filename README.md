@@ -139,7 +139,7 @@ The JSON map is a subset of the text map: it does not yet carry defaults, facets
 | `RL006` | No runtime `sys.path` mutation | Parses AST across source roots and forbids mutating calls (`append`, `insert`, `extend`, `remove`, `pop`, `clear`, `reverse`, `sort`) or assignments/deletions targeting `sys.path` (including `import sys as ...` and `from sys import path as ...`). |
 | `RL007` | Deterministic naming guardrails | Bans **junk-drawer names** (`utils`, `helpers`, `common`, `misc`, `shared`, `stuff`, `temp`, `tmp`, `old`, `new`, `v2`, `v3`, `final`, `backup`, `copy`) and names that match a banned pattern (by default version names of any number, `v4`, `v10`; `[naming].banned_patterns`) in code names across the **naming scope** (every top-level folder by default, `[naming].paths`), enforces `[naming].code_case` (`snake_case` by default), optional `[naming].docs_case` under `docs/` and `skills/`, optional minimum word counts for code file and directory names (`min_words_file`, `min_words_dir`; words are split on `_` and `-`), and per-directory `file_pattern` / `subdir_pattern` regexes. A folder can follow another case or be marked as not code with a **naming exception** on `[dirs."<path>"]`. See [Naming scope and exceptions](#naming-scope-and-exceptions-rl007). |
 | `RL008` | Pass-through modules | Reports a Python module under the source roots (`[lint].source_paths`) that adds a layer to trace and no behaviour: either its body holds only re-exporting imports (`from x import name`, or `import x` handed on through `__all__` or `name = x.name`) and `__all__`, or every function in it is a single statement that returns or calls one imported function with the same arguments, unchanged. The finding names the module, the module(s) it forwards to, and the fix: import from the target directly and delete the module, or give it real behaviour. See [Pass-through modules](#pass-through-modules-rl008) for what is not reported and the allow list. |
-| `RL009` | Open folders | Points out, at level `advice`, each folder declared in `structure.toml` that has no setting saying which files it accepts, so misplaced files there go unnoticed. See [Open folders](#open-folders-rl009). |
+| `RL009` | Open folders | Reports each folder declared in `structure.toml` that has no setting saying which files it accepts, so misplaced files there go unnoticed. See [Open folders](#open-folders-rl009). |
 
 ### Finding levels
 
@@ -150,7 +150,7 @@ Every finding has a level:
 | `error` (default) | In the main findings group | `"level": "error"` | `1` |
 | `advice` | In its own `Advice (does not fail the run)` group after the errors | `"level": "advice"` | Not affected |
 
-A rule (or one sub-check inside a rule) declares its default level. A check is an `error` when it is certain or has a way to mark an exception, and `advice` when it guesses and has none. Every check defaults to `error`, with three exceptions that default to `advice`: `RL009` (an open folder may be meant to be open), the `RL004` sub-check for commented-out code (a prose comment can parse as code) and the `RL003` sub-check for references to missing files (a path may belong to another repository). `[lint.levels] RL004 = "error"` (or `RL003`) raises the sub-check together with every other finding of that rule; there is no separate key for a sub-check. Ruff and `ty` diff findings are always errors.
+A rule (or one sub-check inside a rule) declares its default level. A check is an `error` when it is certain or has a way to mark an exception, and `advice` when it guesses and has none. Every check defaults to `error`, with two exceptions that default to `advice`: the `RL004` sub-check for commented-out code (a prose comment can parse as code) and the `RL003` sub-check for references to missing files (a path may belong to another repository). `[lint.levels] RL004 = "error"` (or `RL003`) raises the sub-check together with every other finding of that rule; there is no separate key for a sub-check. Ruff and `ty` diff findings are always errors.
 
 Advice is written for the coding agent: the [stop hook](#agent-stop-hook-repo-lint-hook) hands each advice finding back once, and the agent applies it where it is right.
 
@@ -361,7 +361,7 @@ children_need_purpose = false   # the topic folders under docs/ need none
 
 ### Open folders (`RL009`)
 
-A `purpose` is only text: a folder with a purpose and nothing else accepts any file, and a run with 0 findings then says little about whether files sit where they should. `RL009` points out each such folder at level `advice`. A folder is not open when one of these holds:
+A `purpose` is only text: a folder with a purpose and nothing else accepts any file, and a run with 0 findings then says little about whether files sit where they should. `RL009` reports each such folder as an error. A folder is not open when one of these holds:
 
 | Setting | What it says |
 |---|---|
@@ -379,8 +379,8 @@ open = true
 
 - `open` covers one folder, not its subfolders, like the patterns. `--map` shows it as `[open]`. Together with `file_pattern`, `role = "router"` or `allow_files = false` it exits `2`.
 - The rule reads `structure.toml`, not the files: a declared folder that does not exist yet counts, and a folder that is not declared in `structure.toml` is not seen.
-- `--diff` and the stop hook report a folder only when it was not open in the earlier `structure.toml`: it is new there, or lost the setting that closed it. A repository that already has many open folders stays quiet. The session-start hook puts all of them on one line.
-- To require that every folder is closed or marked open, set `RL009 = "error"` in `[lint.levels]`.
+- `--diff` and the stop hook report a folder only when it was not open in the earlier `structure.toml`: it is new there, or lost the setting that closed it. A repository that already has many open folders is not held back by them: `--all` lists them, and the session-start hook puts all of them on one line.
+- To be told about open folders without failing the run, set `RL009 = "advice"` in `[lint.levels]`.
 
 ### Files at the repository root (`RL002`)
 

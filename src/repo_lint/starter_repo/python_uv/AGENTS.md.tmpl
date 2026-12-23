@@ -14,7 +14,7 @@
 | `RL006`: No runtime `sys.path` mutation inside source packages | `repo-lint --all` (`RL006`) |
 | `RL007`: Descriptive `snake_case` names of at least two words (`rule_runner`, not `runner`); no junk-drawer names (`utils`, `helpers`, `common`, `misc`, `v2`) | `repo-lint --all` (`RL007`) |
 | `RL008`: No pass-through modules: a module that only re-exports or forwards calls is merged into its target or given real behaviour (exceptions go in `[pass_through].allow` in `structure.toml`) | `repo-lint --all` (`RL008`) |
-| `RL009`: Every folder in `structure.toml` says which files it accepts (`file_pattern`, `role = "router"`), or is marked `open = true` (advice) | `repo-lint --all` (`RL009`) |
+| `RL009`: Every folder in `structure.toml` says which files it accepts (`file_pattern`, `role = "router"`), or is marked `open = true` | `repo-lint --all` (`RL009`) |
 | Formatting, lint, static types, and behavior-focused tests | `uv run ruff check .`, `uv run ty check src`, `uv run pytest` |
 
 ## Workflow

@@ -17,7 +17,7 @@ A grouping-only directory (`role = "router"` or `allow_files = false`) whose job
 _Avoid_: Container folder, namespace dir.
 
 **Open folder**:
-A folder declared in `structure.toml` with no setting that says which files it accepts, so a misplaced file there is never reported. `RL009` points it out as advice; `open = true` on `[dirs."<path>"]` declares it open on purpose.
+A folder declared in `structure.toml` with no setting that says which files it accepts, so a misplaced file there is never reported. `RL009` reports it as an error; `open = true` on `[dirs."<path>"]` declares it open on purpose.
 _Avoid_: Unrestricted folder, loose folder.
 
 **Anti-flatness cap**:

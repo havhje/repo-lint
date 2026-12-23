@@ -31,9 +31,10 @@ def _open_folders_line(findings: list[Diagnostic], all_command: str) -> str:
     """Return one line for all open folders: they concern `structure.toml`, not the files."""
     names = [diag.path for diag in findings[:MAX_NAMED_OPEN_FOLDERS]]
     more = ", ..." if len(findings) > len(names) else ""
+    level = "(advice)  " if findings[0].level == LEVEL_ADVICE else ""
     noun = "folder accepts" if len(findings) == 1 else "folders accept"
     return (
-        f"  {OPEN_FOLDER_RULE}  (advice)  {len(findings)} {noun} any file, so a "
+        f"  {OPEN_FOLDER_RULE}  {level}{len(findings)} {noun} any file, so a "
         f"misplaced file there is not reported: {', '.join(names)}{more} "
         f"(`{all_command} --rules {OPEN_FOLDER_RULE}` lists them)"
     )
@@ -82,14 +83,13 @@ def build_backlog_report(
         "were here before this session and do not stop your work: the stop hook hands back "
         f"only new findings in the lines you change. `{all_command}` shows the fix for each."
     )
-    open_folders = [
-        diag for diag in findings if diag.rule == OPEN_FOLDER_RULE and diag.level == LEVEL_ADVICE
-    ]
-    listed = [diag for diag in findings if diag not in open_folders]
+    open_folders = [diag for diag in findings if diag.rule == OPEN_FOLDER_RULE]
+    listed = [diag for diag in findings if diag.rule != OPEN_FOLDER_RULE]
     listed.sort(key=lambda diag: diag.level == LEVEL_ADVICE)
     lines = [_finding_line(diag) for diag in listed]
     if open_folders:
-        lines.append(_open_folders_line(open_folders, all_command))
+        is_advice = open_folders[0].level == LEVEL_ADVICE
+        lines.insert(len(lines) if is_advice else 0, _open_folders_line(open_folders, all_command))
 
     kept: list[str] = []
     used = len(header) + 1

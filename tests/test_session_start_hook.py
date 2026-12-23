@@ -713,18 +713,44 @@ def test_a_repo_without_findings_gets_the_map_only(tmp_path: Path) -> None:
     assert "Findings already" not in output
 
 
-def test_open_folders_share_one_line_in_the_backlog(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("levels", "count", "label"),
+    [
+        ("", "12 error(s)", "RL009  12 folders"),
+        (
+            '\n[lint.levels]\nRL009 = "advice"\n',
+            "0 error(s), 12 advice",
+            "RL009  (advice)  12 folders",
+        ),
+    ],
+    ids=["error", "advice"],
+)
+def test_open_folders_share_one_line_in_the_backlog(
+    tmp_path: Path, levels: str, count: str, label: str
+) -> None:
     dirs = "".join(f'\n[dirs."docs/topic_{n:02}"]\npurpose = "Topic."\n' for n in range(12))
-    repo = _make_repo(tmp_path, {**GOVERNED_FILES, "structure.toml": STRUCTURE_TOML + dirs})
+    toml = STRUCTURE_TOML + dirs + levels
+    repo = _make_repo(tmp_path, {**GOVERNED_FILES, "structure.toml": toml})
 
     _, output, _ = _run(["check", str(repo), START], raw_stdin="")
 
     backlog = output[output.index("Findings already in this repository") :].splitlines()
-    assert "0 error(s), 12 advice" in backlog[0]
+    assert count in backlog[0]
     assert len(backlog) == 3
-    assert backlog[2].startswith("  RL009  (advice)  12 folders accept any file")
+    assert backlog[2].startswith(f"  {label} accept any file")
     assert "docs/topic_00" in backlog[2] and "docs/topic_11" not in backlog[2]
     assert "`repo-lint --all --rules RL009`" in backlog[2]
+
+
+def test_open_folders_are_named_even_when_the_backlog_is_cut(tmp_path: Path) -> None:
+    files = {f"src/app/core_logic/part_{n:03}.py": "import os  # noqa\n" for n in range(60)}
+    toml = STRUCTURE_TOML + '\n[dirs."docs"]\npurpose = "Guides."\n'
+    repo = _make_repo(tmp_path, {**GOVERNED_FILES, **files, "structure.toml": toml})
+
+    _, output, _ = _run(["check", str(repo), START], raw_stdin="")
+
+    assert "RL009  1 folder accepts any file" in output
+    assert "more; run `repo-lint --all`" in output
 
 
 def test_no_backlog_flag_leaves_the_findings_out(tmp_path: Path) -> None:

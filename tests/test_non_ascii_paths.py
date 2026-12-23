@@ -15,8 +15,12 @@ allowed = ["src"]
 [roots.purpose]
 src = "Package source."
 
+[dirs."src"]
+open = true
+
 [dirs."src/pkg"]
 purpose = "Core package."
+open = true
 """
 
 SYS_PATH_MUTATION = 'import sys\n\nsys.path.insert(0, "elsewhere")\n'
