@@ -26,6 +26,7 @@ from repo_lint.entry_points.agent_stop_hook import (
     run_hook,
     unusable_config_text,
 )
+from repo_lint.entry_points.checked_commit_record import mark_session_start
 from repo_lint.entry_points.command_line import render_structure_map
 from repo_lint.entry_points.hook_output_stream import write_utf8_or_silence
 from repo_lint.entry_points.session_backlog_report import build_backlog_report
@@ -300,6 +301,12 @@ def _context_or_config_notice(
     return context, None
 
 
+def _mark_governed_start(cwd: Path, source: object) -> None:
+    root = find_governed_root(cwd)
+    if root is not None:
+        mark_session_start(root, source)
+
+
 def run_session_start_hook(
     argv: Sequence[str],
     *,
@@ -336,6 +343,7 @@ def run_session_start_hook(
                 err_stream.write(f"Error: {exc}\n")
                 return 2
             target_cwd = Path(rest[0]) if rest else Path(os.getcwd())
+            _mark_governed_start(target_cwd, None)
             context, _warning = _context_or_config_notice(
                 target_cwd, max_chars=max_chars, with_backlog=with_backlog, offer_init=offer_init
             )
@@ -355,6 +363,7 @@ def run_session_start_hook(
             return 0
 
         target_cwd = _session_cwd(mode, payload, Path(os.getcwd()))
+        _mark_governed_start(target_cwd, payload.get("source"))
         context, warning = _context_or_config_notice(
             target_cwd, max_chars=max_chars, with_backlog=with_backlog, offer_init=offer_init
         )

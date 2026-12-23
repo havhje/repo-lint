@@ -12,7 +12,7 @@ Fast-growing Python repositories tend to drift toward flat directories, vague **
 - **Actionable diagnostics (`RL001`–`RL009`)**: Every **diagnostic** reports a stable rule ID, repository-relative `path:line`, clear explanation, and exact remediation target.
 - **Diff ratchet (`--diff`)**: Evaluates changes against `git merge-base <git-ref> HEAD` (with `--no-renames`) so legacy repositories can enforce rules on newly added or modified files and lines from day one, alongside optional Ruff and `ty` diff checks.
 - **Starter template (`repo-lint init`)**: Idempotently scaffolds a compliant baseline repository (`pyproject.toml`, `structure.toml`, `GLOSSARY.md`, `AGENTS.md`, `CLAUDE.md` symlink, `src/<pkg>/`, `tests/`, `.github/workflows/ci.yml`) without overwriting existing files.
-- **Cross-harness stop hook (`repo-lint-hook`)**: Runs the diff ratchet with Ruff and `ty` diff checks on uncommitted changes when a coding agent ends its turn in Claude Code, Codex, Antigravity, or Pi. Silent outside repositories with a `structure.toml`. Inside one, a check that could not run is reported as a warning and never holds the agent back.
+- **Cross-harness stop hook (`repo-lint-hook`)**: Runs the diff ratchet with Ruff and `ty` diff checks on uncommitted changes, and on work committed since the last clean check, when a coding agent ends its turn in Claude Code, Codex, Antigravity, or Pi. Silent outside repositories with a `structure.toml`. Inside one, a check that could not run is reported as a warning and never holds the agent back.
 - **Session-start hook (`repo-lint-hook ... --session-start`)**: Hands the agent the short structure map when a session starts, so it sees where files belong before it writes any, followed by the findings already in the repository. Capped in size and silent outside repositories with a `structure.toml`; with `--offer-init` it names `repo-lint init` in a git repository that has none.
 
 ## Installation
@@ -608,25 +608,39 @@ repo-lint init
 
 ## Agent stop hook (`repo-lint-hook`)
 
-`repo-lint-hook` runs the same checks as `repo-lint --diff HEAD --check-ruff-diff --check-ty-diff` on **uncommitted changes** when a coding agent ends its turn. New findings are handed back to the agent, which gets one more turn to fix them. Errors are handed back at the end of every turn until they are fixed. Advice findings (see [Finding levels](#finding-levels)) are handed back once: advice the agent chose not to apply stays quiet for as long as it remains in the uncommitted changes. `--no-advice` leaves advice out.
+`repo-lint-hook` runs the same checks as `repo-lint --diff HEAD --check-ruff-diff --check-ty-diff` on **uncommitted changes** when a coding agent ends its turn, and includes [work it already committed](#work-that-is-already-committed). New findings are handed back to the agent, which gets one more turn to fix them. Errors are handed back at the end of every turn until they are fixed. Advice findings (see [Finding levels](#finding-levels)) are handed back once: advice the agent chose not to apply stays quiet for as long as it remains in the changes. `--no-advice` leaves advice out.
 
 | Situation | Result |
 |---|---|
 | No `structure.toml` between the working directory and the git root | Silent, exit `0` |
-| No uncommitted changes, or none with new findings | Silent, exit `0` |
+| No changes to check, or none with new findings | Silent, exit `0` |
 | New `RL001`–`RL009`, Ruff, or `ty` findings on changed files/lines | Findings returned to the agent |
 | New findings are advice only | Advice returned to the agent, marked as optional. Silent, exit `0`, when all of it was handed back before, or with `--no-advice` |
 | Agent is already continuing because of a stop hook, or the turn was cancelled or errored | Silent, exit `0` (no loops) |
-| `structure.toml` cannot be used, and the uncommitted changes touch it | Handed back to the agent like a finding, with the error |
+| `structure.toml` cannot be used, and the changes touch it | Handed back to the agent like a finding, with the error |
 | `structure.toml` cannot be used, and it was already so in the last commit | Warning, exit `0` |
 | Ruff or `ty` could not run (not installed, crashed, unreadable output) | The rules still run; a warning names the tool and the reason, exit `0` |
-| The uncommitted changes cannot be read, the rules cannot run, or the hook itself fails | Warning, exit `0` |
+| The changes cannot be read, the rules cannot run, or the hook itself fails | Warning, exit `0` |
 | Malformed stdin, or an unknown harness name | Silent, exit `0` |
 | Stdout cannot be written (closed, full, or a pipe nobody reads) | Nothing printed, exit code unchanged: `check` still exits `2` on findings, harness modes exit `0` |
 
+### Work that is already committed
+
+An agent that commits before it ends its turn is checked all the same. The hook remembers the last commit where it found no errors, and checks your own commits since then together with the uncommitted changes.
+
+| Finding in committed work | Result |
+|---|---|
+| Error | Handed back at the end of every turn until it is fixed. The remembered commit stays where it is |
+| Advice only | Handed back once, then the remembered commit moves on |
+
+- A new session starts from the commit it finds; what is older is in the [list at session start](#findings-already-in-the-repository). A session that is resumed, forked or compacted keeps the commit it had. This needs the session-start hook; without it the hook remembers from the first turn that ends without errors.
+- A worktree made during a session is checked from the commit it was created at.
+- "Your own" means that the author email is the repository's `user.email`, and that the commit is not older than the remembered one. Commits by others that a pull brings in, merge commits, and old commits on a branch you switch to are left out. Two agents working in one checkout share the remembered commit, so one can be handed the other's errors.
+- The commit is kept in `repo-lint-checked-commit.json` in the git folder, never tracked. If it no longer exists, only the uncommitted changes are checked that turn.
+
 ### When a check could not run
 
-The hook is silent only where there is nothing to check: outside a repository with a `structure.toml`, or with no uncommitted changes. Inside such a repository, a check that could not run is said, so a broken setup does not look like a clean one. A warning never keeps the agent going and never changes the exit code. The one failure that is handed back to the agent is a `structure.toml` the uncommitted changes made unusable: left alone, that edit would switch every check off.
+The hook is silent only where there is nothing to check: outside a repository with a `structure.toml`, or with no changes to check. Inside such a repository, a check that could not run is said, so a broken setup does not look like a clean one. A warning never keeps the agent going and never changes the exit code. The one failure that is handed back to the agent is a `structure.toml` the changes made unusable: left alone, that edit would switch every check off.
 
 | Harness | Where a warning goes |
 |---|---|

@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from repo_lint.entry_points import agent_stop_hook as hook
+from repo_lint.entry_points import checked_commit_record
 from repo_lint.entry_points.agent_stop_hook import run_hook
 
 STRUCTURE_TOML = """
@@ -440,14 +441,14 @@ def test_unreadable_changes_warn_the_person_without_blocking(
     def _fail(*_args: object, **_kwargs: object) -> object:
         raise hook.ToolExecutionError("git diff failed")
 
-    monkeypatch.setattr(hook, "compute_diff_scope", _fail)
+    monkeypatch.setattr(checked_commit_record, "compute_diff_scope", _fail)
 
     code, output = _run(["claude", *LINT_ONLY], _stop_payload("claude", repo))
 
     assert code == 0
     data = json.loads(output)
     assert list(data) == ["systemMessage"]
-    assert "could not read the uncommitted changes" in data["systemMessage"]
+    assert "could not read the changes" in data["systemMessage"]
     assert "git diff failed" in data["systemMessage"]
 
 
